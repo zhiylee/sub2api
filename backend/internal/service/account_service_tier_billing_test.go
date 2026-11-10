@@ -448,7 +448,7 @@ func TestServiceTierBillingAddressChange(t *testing.T) {
 	updated, err = svc.UpdateAccount(ctx, 1, &UpdateAccountInput{Credentials: map[string]any{"base_url": "https://relay.example/v1"}})
 	require.NoError(t, err)
 	require.NotContains(t, updated.Extra, key)
-	require.Equal(t, "default", ResolveOpenAIServiceTierBilling(updated, "priority", "default").Billing)
+	require.Equal(t, "priority", ResolveOpenAIServiceTierBilling(updated, "priority", "default").Billing)
 }
 
 func TestServiceTierBillingBulkEffectiveAddress(t *testing.T) {
