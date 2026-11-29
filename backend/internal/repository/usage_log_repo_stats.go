@@ -770,6 +770,10 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 		args = append(args, *filters.EndTime)
 	}
 
+	scopeCondition, args := usageUserScopeCondition(ctx, "user_id", args)
+	if scopeCondition != "" {
+		conditions = append(conditions, scopeCondition)
+	}
 	query := fmt.Sprintf(`
 		WITH scoped AS (
 			SELECT

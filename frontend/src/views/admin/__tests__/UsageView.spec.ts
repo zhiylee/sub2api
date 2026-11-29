@@ -211,7 +211,43 @@ describe('admin UsageView route filters', () => {
 
     expect(getById).toHaveBeenCalledWith(42, true)
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ user_id: 42 }), expect.anything())
+    expect(wrapper.find('[aria-pressed="true"][data-testid="usage-detail-tab"]').text()).toBe('usage.tabs.usageAll')
     expect(wrapper.find('[data-test="user-filter-label"]').text()).toBe('route-user@test.com')
+  })
+
+  it('applies the selected usage scope to all usage requests', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+
+    const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
+    expect(wrapper.find('[aria-pressed="true"][data-testid="usage-detail-tab"]').text()).toBe('usage.tabs.usage')
+
+    const expectScope = (scope?: 'user' | 'system') => {
+      for (const request of [list, getStats, getModelStats, getSnapshotV2]) {
+        expect(request.mock.lastCall?.[0].usage_scope).toBe(scope)
+      }
+      for (const chart of ['model-distribution-chart', 'group-distribution-chart', 'endpoint-distribution-chart']) {
+        expect(wrapper.findComponent({ name: chart }).props('filters')).toMatchObject({ usage_scope: scope })
+      }
+    }
+    expectScope('user')
+
+    const vm = wrapper.vm as any
+    vm.filters.group_id = 12
+    vm.filters.user_id = 42
+    vm.filters.api_key_id = 99
+    await tabs.find((tab) => tab.text() === 'usage.tabs.usageSystem')!.trigger('click')
+    await flushPromises()
+    expectScope('system')
+    expect(list.mock.lastCall?.[0]).toMatchObject({ group_id: 12, page: 1 })
+    expect(vm.filters.user_id).toBeUndefined()
+    expect(vm.filters.api_key_id).toBeUndefined()
+
+    await tabs.find((tab) => tab.text() === 'usage.tabs.usageAll')!.trigger('click')
+    await flushPromises()
+    expectScope()
+    wrapper.unmount()
   })
 
   it('does not apply a stale routed user label after user_id changes', async () => {
@@ -709,9 +745,9 @@ describe('admin UsageView errors tab filter forwarding', () => {
     vm.filters.group_id = 3
     await flushPromises()
 
-    // 切换到「错误请求」标签（第二个 tab 按钮）触发 loadAdminErrors
+    // 切换到「错误请求」标签触发 loadAdminErrors
     const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
-    await tabs[1].trigger('click')
+    await tabs.find((tab) => tab.text() === 'usage.tabs.errors')!.trigger('click')
     await flushPromises()
 
     expect(listErrorLogs).toHaveBeenCalledWith(expect.objectContaining({
@@ -762,17 +798,16 @@ describe('admin UsageView ranking tab', () => {
     expect(wrapper.find('[data-test="ranking"]').exists()).toBe(false)
 
     const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
-    expect(tabs).toHaveLength(3)
-    await tabs[2].trigger('click')
+    await tabs.find((tab) => tab.text() === 'usage.tabs.ranking')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="ranking"]').exists()).toBe(true)
 
-    // 下钻:设置 user_id、切回用量明细 tab 并按新筛选重新拉取列表
+    // 排行可下钻任意用户，使用全部范围里的 user_id 筛选
     list.mockClear()
     await wrapper.find('[data-test="ranking"] .pick-user').trigger('click')
     await flushPromises()
 
-    expect((wrapper.vm as any).activeTab).toBe('usage')
+    expect((wrapper.vm as any).activeTab).toBe('usageAll')
     expect((wrapper.vm as any).filters.user_id).toBe(5)
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ user_id: 5 }), expect.anything())
   })
@@ -866,5 +901,27 @@ describe('admin UsageView Excel export', () => {
 			[0.001, 0, 0.020, 0.120, 0, 0],
 			[0, 0.003, 0, 0, 0.002, 0.004],
 		])
+	})
+
+	it('keeps the export in its original scope when the tab changes between pages', async () => {
+		const wrapper = mountRouteFilteredUsageView()
+		const sample = { id: 1, model: 'gpt-5.6-sol', created_at: '2026-08-04T00:00:00Z' }
+		let resolveFirstPage!: (value: unknown) => void
+		exportList
+			.mockReturnValueOnce(new Promise((resolve) => { resolveFirstPage = resolve }))
+			.mockResolvedValueOnce({ items: [sample], total: 101, pages: 2 })
+
+		const exporting = (wrapper.vm as any).exportToExcel()
+		await flushPromises()
+		const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
+		await tabs.find((tab) => tab.text() === 'usage.tabs.usageSystem')!.trigger('click')
+		resolveFirstPage({ items: Array.from({ length: 100 }, () => sample), total: 101, pages: 2 })
+		await exporting
+
+		expect(exportList.mock.calls.map(([params]) => [params.page, params.usage_scope])).toEqual([
+			[1, 'user'],
+			[2, 'user'],
+		])
+		wrapper.unmount()
 	})
 })
