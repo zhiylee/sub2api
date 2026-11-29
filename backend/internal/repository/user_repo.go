@@ -543,6 +543,9 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 	}
 
 	q := r.client.User.Query()
+	if predicate := usageUserScopePredicate(ctx, dbuser.FieldID); predicate != nil {
+		q = q.Where(predicate)
+	}
 
 	if filters.Status != "" {
 		q = q.Where(dbuser.StatusEQ(filters.Status))

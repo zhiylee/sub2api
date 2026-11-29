@@ -186,7 +186,7 @@
         </button>
         <slot name="after-reset" />
         <template v-if="mode === 'usage'">
-          <button type="button" @click="$emit('cleanup')" class="btn btn-danger">
+          <button v-if="showCleanup" type="button" @click="$emit('cleanup')" class="btn btn-danger">
             {{ t('admin.usage.cleanup.button') }}
           </button>
           <button type="button" @click="$emit('export')" :disabled="exporting" class="btn btn-primary">
@@ -204,7 +204,7 @@ import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
-import type { SimpleApiKey, SimpleUser } from '@/api/admin/usage'
+import type { SimpleApiKey, SimpleUser, UsageUserScope } from '@/api/admin/usage'
 
 type ModelValue = Record<string, any>
 
@@ -214,7 +214,9 @@ interface Props {
   startDate: string
   endDate: string
   showActions?: boolean
+  showCleanup?: boolean
   modelOptions?: string[]
+  usageScope?: UsageUserScope
   /**
    * errors 模式:隐藏用量专属字段/按钮,显示错误类型+状态码(错误请求 tab 用)
    * ranking 模式:同 usage 但隐藏计费模式筛选与清理/导出按钮(用户排行 tab 用)
@@ -226,6 +228,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   showActions: true,
+  showCleanup: true,
   mode: 'usage',
   flat: false
 })
@@ -255,6 +258,7 @@ const apiKeyKeyword = ref('')
 const apiKeyResults = ref<SimpleApiKey[]>([])
 const showApiKeyDropdown = ref(false)
 let apiKeySearchTimeout: ReturnType<typeof setTimeout> | null = null
+let apiKeySearchSequence = 0
 
 interface SimpleAccount {
   id: number
@@ -351,7 +355,7 @@ const debounceUserSearch = () => {
   userSearchTimeout = setTimeout(async () => {
     userSearchTimeout = null
     try {
-      const results = await adminAPI.usage.searchUsers(query)
+      const results = await adminAPI.usage.searchUsers(query, props.usageScope)
       if (sequence === userSearchSequence) {
         userResults.value = results.sort((a, b) => Number(a.deleted) - Number(b.deleted))
       }
@@ -363,34 +367,48 @@ const debounceUserSearch = () => {
   }, 300)
 }
 
-const debounceApiKeySearch = () => {
-  if (apiKeySearchTimeout) clearTimeout(apiKeySearchTimeout)
-  apiKeySearchTimeout = setTimeout(async () => {
-    try {
-      apiKeyResults.value = await adminAPI.usage.searchApiKeys(
-        filters.value.user_id,
-        apiKeyKeyword.value || ''
-      )
-    } catch {
+const clearPendingApiKeySearch = () => {
+  if (apiKeySearchTimeout) {
+    clearTimeout(apiKeySearchTimeout)
+    apiKeySearchTimeout = null
+  }
+  apiKeySearchSequence += 1
+}
+
+const loadApiKeys = async () => {
+  const sequence = ++apiKeySearchSequence
+  try {
+    const results = await adminAPI.usage.searchApiKeys(
+      filters.value.user_id,
+      apiKeyKeyword.value || '',
+      props.usageScope
+    )
+    if (sequence === apiKeySearchSequence) {
+      apiKeyResults.value = results
+    }
+  } catch {
+    if (sequence === apiKeySearchSequence) {
       apiKeyResults.value = []
     }
+  }
+}
+
+const debounceApiKeySearch = () => {
+  clearPendingApiKeySearch()
+  apiKeySearchTimeout = setTimeout(() => {
+    apiKeySearchTimeout = null
+    void loadApiKeys()
   }, 300)
 }
 
-const selectUser = async (u: SimpleUser) => {
+const selectUser = (u: SimpleUser) => {
   clearPendingUserSearch()
   userKeyword.value = u.email
   showUserDropdown.value = false
   filters.value.user_id = u.id
   clearApiKey()
 
-  // Auto-load API keys for this user
-  try {
-    apiKeyResults.value = await adminAPI.usage.searchApiKeys(u.id, '')
-  } catch {
-    apiKeyResults.value = []
-  }
-
+  void loadApiKeys()
   emitChange()
 }
 
@@ -412,6 +430,7 @@ const selectApiKey = (k: SimpleApiKey) => {
 }
 
 const clearApiKey = () => {
+  clearPendingApiKeySearch()
   apiKeyKeyword.value = ''
   apiKeyResults.value = []
   showApiKeyDropdown.value = false
@@ -522,6 +541,14 @@ watch(
   }
 )
 
+watch(() => props.usageScope, () => {
+  if (!filters.value.user_id) setUserKeyword('')
+  clearPendingApiKeySearch()
+  apiKeyKeyword.value = ''
+  apiKeyResults.value = []
+  showApiKeyDropdown.value = false
+})
+
 onMounted(async () => {
   document.addEventListener('click', onDocumentClick)
   try {
@@ -534,6 +561,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearPendingUserSearch()
+  clearPendingApiKeySearch()
   document.removeEventListener('click', onDocumentClick)
 })
 
