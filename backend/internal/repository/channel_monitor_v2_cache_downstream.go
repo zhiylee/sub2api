@@ -2,42 +2,19 @@ package repository
 
 import (
 	"fmt"
-	"log/slog"
-	"os"
 	"slices"
-	"strconv"
-	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/systemusage"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 )
-
-const channelMonitorV2CacheExcludedUserIDsEnv = "SUB2API_SYSTEM_USER_IDS"
 
 type channelMonitorV2CacheTokens struct {
 	read, input int64
 }
 
 func loadChannelMonitorV2CacheExcludedUserIDs() []int64 {
-	defaultUserIDs := []int64{1}
-	value, set := os.LookupEnv(channelMonitorV2CacheExcludedUserIDsEnv)
-	if !set {
-		return defaultUserIDs
-	}
-	if strings.TrimSpace(value) == "" {
-		return nil
-	}
-	parts := strings.Split(value, ",")
-	userIDs := make([]int64, 0, len(parts))
-	for _, part := range parts {
-		userID, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
-		if err != nil || userID <= 0 {
-			slog.Warn("Invalid channel monitor V2 cache user list, using the default", "env", channelMonitorV2CacheExcludedUserIDsEnv)
-			return defaultUserIDs
-		}
-		userIDs = append(userIDs, userID)
-	}
-	return userIDs
+	return systemusage.UserIDs()
 }
 
 func (r *channelMonitorV2Repository) excludesCacheUser(userID int64) bool {

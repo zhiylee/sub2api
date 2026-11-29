@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"os"
 	"regexp"
 	"testing"
 	"time"
@@ -12,19 +11,6 @@ import (
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
-
-func TestChannelMonitorV2CacheExcludedUsersFromEnv(t *testing.T) {
-	t.Setenv(channelMonitorV2CacheExcludedUserIDsEnv, "")
-	require.Empty(t, loadChannelMonitorV2CacheExcludedUserIDs())
-	require.NoError(t, os.Unsetenv(channelMonitorV2CacheExcludedUserIDsEnv))
-	require.True(t, NewChannelMonitorV2Repository(nil).(*channelMonitorV2Repository).excludesCacheUser(1))
-
-	t.Setenv(channelMonitorV2CacheExcludedUserIDsEnv, " 42, 7 ")
-	require.Equal(t, []int64{42, 7}, loadChannelMonitorV2CacheExcludedUserIDs())
-
-	t.Setenv(channelMonitorV2CacheExcludedUserIDsEnv, "42, -7")
-	require.Equal(t, []int64{1}, loadChannelMonitorV2CacheExcludedUserIDs())
-}
 
 func TestChannelMonitorV2LoadFactsUsesScopedCacheSamples(t *testing.T) {
 	db, mock, err := sqlmock.New()

@@ -60,6 +60,9 @@ type CreateUsageCleanupTaskRequest struct {
 // List handles listing all usage records with filters
 // GET /api/v1/admin/usage
 func (h *UsageHandler) List(c *gin.Context) {
+	if !bindUsageUserScope(c) {
+		return
+	}
 	page, pageSize := response.ParsePagination(c)
 	exactTotal := false
 	if exactTotalRaw := strings.TrimSpace(c.Query("exact_total")); exactTotalRaw != "" {
@@ -219,6 +222,9 @@ func (h *UsageHandler) List(c *gin.Context) {
 // Stats handles getting usage statistics with filters
 // GET /api/v1/admin/usage/stats
 func (h *UsageHandler) Stats(c *gin.Context) {
+	if !bindUsageUserScope(c) {
+		return
+	}
 	// Parse filters - same as List endpoint
 	var userID, apiKeyID, accountID, groupID int64
 	if userIDStr := c.Query("user_id"); userIDStr != "" {
@@ -387,6 +393,9 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 // SearchUsers handles searching users by email keyword
 // GET /api/v1/admin/usage/search-users
 func (h *UsageHandler) SearchUsers(c *gin.Context) {
+	if !bindUsageUserScope(c) {
+		return
+	}
 	keyword := c.Query("q")
 	if keyword == "" {
 		response.Success(c, []any{})
@@ -422,6 +431,9 @@ func (h *UsageHandler) SearchUsers(c *gin.Context) {
 // SearchAPIKeys handles searching API keys by user
 // GET /api/v1/admin/usage/search-api-keys
 func (h *UsageHandler) SearchAPIKeys(c *gin.Context) {
+	if !bindUsageUserScope(c) {
+		return
+	}
 	userIDStr := c.Query("user_id")
 	keyword := c.Query("q")
 
