@@ -12,20 +12,20 @@
 
 ## 当前基线
 
-- 官方正式版为 `v0.2.25`，提交为 `348997267d756eab5729bb6b78a275a15d18796a`，包含 `v0.2.24`。 [官方 Release](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.25)
-- 集成分支为 `release/0.2.25`，当前二开版本为 `0.2.25-zy.2`，发布 tag 为 `v0.2.25-zy.2`。
-- 二开来源为 `release/0.2.23` 的 `32339fac5`，包含 `v0.2.23-zy.2` 和之后的账号免费 Ultra Fast。
+- 官方正式版为 `v0.2.26`，提交为 `9494105c7e350937a61bd78b3f913a5a10867f58`。 [官方 Release](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.26)
+- 集成分支为 `release/0.2.26`，二开版本为 `0.2.26-zy.1`，发布 tag 为 `v0.2.26-zy.1`。
+- 二开来源为 `release/0.2.25` 的 `e780f61b3`，包含已发布的 `v0.2.25-zy.2` 及后续两笔监控和用量提交。
 
 ## 提交组织
 
-按沿用顺序迁移出站档位计费、账号 Fast、Codex 上下文、hotfix 镜像、自有升级、逐模型倍率和账号免费 Ultra Fast。
-自有升级提交包含运行逻辑、发布和安装适配。Go 1.27.4 由官方模块、Docker、CI 和发布流程提供。
+按依赖顺序迁移出站档位计费、账号档位、Codex 上下文、自有发布与升级、逐模型倍率、优惠明细、监控缓存指标和系统用量。
+Go 1.27.4 由官方模块、Docker、CI 和发布流程提供。
 
-每个功能提交使用稳定的 `Downstream-Patch` 标识。以下命令可按功能定位迁移后的提交。
+用 `Downstream-Patch` 标识和下表的来源哈希定位功能提交。
 
 ```sh
-git log --reverse --format='%h %s' v0.2.25..release/0.2.25
-git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.25..release/0.2.25
+git log --reverse --format='%h %s' v0.2.26..release/0.2.26
+git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.26..release/0.2.26
 ```
 
 后续同步仍按功能判断官方覆盖情况；未发布的本地修正并入对应功能，已发布历史保留后续修复记录。
@@ -34,20 +34,26 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.25..release/
 
 | 编号 | 功能 | 处理 | 迁移单元与来源 |
 | --- | --- | --- | --- |
-| BILL-001 | OpenAI 按最终出站 `service_tier` 计费 | 保留。响应档位作为诊断信息 | `9f1bf652b` |
-| BILL-002 | 分组逐模型 Token 倍率 | 保留倍率优先级及已有配置，兼容官方模型广场的复制模型 ID | `77b0f99d8` |
-| FAST-001 | 账号级强制与免费 Fast / Ultra Fast | 保留。账号与分组共用 Ultra Fast 资格判断，符合资格的强制 Ultra Fast 优先，最终档位继续经过全局策略 | `feb359369`、`32339fac5` |
-| CTX-001 | Codex Desktop Page、浏览器上下文和 HTTP 桥接 | 将官方新增的上下文类型并入 HTTP 与 WS 转 HTTP 的共享处理，保留 `browser_tabs` | `c248ee9fc` |
-| CI-001 | 固定版本 hotfix 镜像及产物版本验证 | 保留上下文、Fast 与缓存计费回归 | `afdea1301`、`1cd7a12ac` |
-| TEST-001 | Fast、Ultra Fast 与缓存写入回归 | 随 FAST-001 迁移，覆盖账号档位优先级、GPT-6.2 套餐资格和 30m / 12h 用量 | `feb359369`、`32339fac5` |
-| UPD-001 | 自有在线升级、远程回退与 zy 修订排序 | 保留 `zhiylee/sub2api` 的正式 zy 发行规则、独立缓存和发布适配 | `c72f69c40` |
-| UPD-002 | 独立展示官方发布与新版提示 | 保留官方版本查询、独立缓存和前端提示 | `c72f69c40` |
+| BILL-001 | OpenAI 按最终出站 `service_tier` 计费 | 保留。响应档位作为诊断信息 | `a86ddc4a2` |
+| BILL-002 | 分组逐模型 Token 倍率 | 保留倍率优先级、已有配置和模型广场展示 | `fb9bc0e9b` |
+| FAST-001 | 账号级强制与免费 Fast / Ultra Fast | 保留档位优先级和优惠明细。后台费用浮层复用官方定位，支持触屏和键盘 | `a74144613`、`8d0153343`、`49b5d8b2f`、`857b87de7` |
+| CTX-001 | Codex Desktop Page、浏览器上下文和 HTTP 桥接 | 将官方 `terminal_info` 并入 HTTP 与 WS 转 HTTP 的共享处理 | `54e6c8faf` |
+| CI-001 | 固定版本 hotfix 镜像及产物版本验证 | 保留上下文、Fast 与缓存计费回归 | `bcde4723e`、`ead814336` |
+| TEST-001 | Fast、Ultra Fast 与缓存写入回归 | 随 FAST-001 迁移，覆盖账号档位优先级、GPT-6.2 套餐资格和 30m / 12h 用量 | `a74144613`、`8d0153343`、`857b87de7` |
+| UPD-001 | 自有在线升级、远程回退与 zy 修订排序 | 保留 `zhiylee/sub2api` 的正式 zy 发行规则、独立缓存和发布适配 | `5b993ab61` |
+| UPD-002 | 独立展示官方发布与新版提示 | 保留官方版本查询、独立缓存和前端提示 | `5b993ab61` |
+| MON-001 | 渠道监控缓存命中率仅使用客户流量 | 系统账号继续计入渠道请求量，缓存指标按用户排除 | `7e5aa5649` |
+| USAGE-001 | 管理后台用量按用户、全部、系统查看 | 范围应用到明细、图表、筛选和导出，兼容官方用户名列 | `e780f61b3` |
 | BUILD-001 | Go 1.27.4 工具链 | 自 `v0.2.23` 起由官方覆盖 | `1786061f7` |
 
 HTTP Responses 与 WS 转 HTTP 每轮重放共用官方预筛选和 `backend/internal/pkg/codexcontext`
-中的归一化。官方新增的 `ide_context`、`untrusted_content` 和 `proposed_plan` 沿用各自的
+中的归一化。官方的 `terminal_info`、`ide_context`、`untrusted_content` 和 `proposed_plan` 沿用各自的
 文本校验和格式。Page 的空 `call_id`、CRLF 分片头和单片快照沿用官方格式。
 二开的 `agent.browser_tabs` 要求无 `call_id` 且匹配 ambient envelope。
+
+MON-001 和 USAGE-001 共用 `backend/internal/pkg/systemusage` 的系统用户清单。
+`SUB2API_SYSTEM_USER_IDS` 支持逗号分隔的用户 ID，默认使用 `1`，显式传空值时清单为空。
+迁移时一并核对渠道缓存采样、后台查询条件、图表缓存键及多页导出的用量范围。
 
 Fast 配置存储在 `accounts.extra`。免费 Fast 和免费 Ultra Fast 复用 30m / 12h 用量桶，
 以同一份 token 和定价重算 Standard 客户扣费，保留实际档位和对应的总费用。
@@ -117,4 +123,4 @@ bash deploy/tests/install-github-token-test.sh
 
 在线升级前端回归已接入 `make test-frontend-critical`，发布和安装脚本回归已接入 CI。
 
-升级配置及验证结果见 [v0.2.25-zy.1 集成说明](deploy/releases/v0.2.25-zy.1.md)和 [v0.2.25-zy.2 发布说明](deploy/releases/v0.2.25-zy.2.md)。
+本次的升级信息见 [v0.2.26-zy.1 发布说明](deploy/releases/v0.2.26-zy.1.md)。
