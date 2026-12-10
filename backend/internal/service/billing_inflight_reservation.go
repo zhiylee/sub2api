@@ -494,12 +494,8 @@ func (d inflightEstimateDeps) rates(ctx context.Context, apiKey *APIKey, model s
 		rate = d.cfg.Default.RateMultiplier
 	}
 	var modelRate *float64
-	if apiKey != nil && apiKey.GroupID != nil && apiKey.Group != nil {
-		var userID int64
-		if apiKey.User != nil {
-			userID = apiKey.User.ID
-		}
-		rate, modelRate = d.groupRates.resolveGroupModelRates(ctx, apiKey.Group, *apiKey.GroupID, userID, model)
+	if apiKey.GroupID != nil && apiKey.Group != nil {
+		rate, modelRate = d.groupRates.resolveGroupModelRates(ctx, apiKey.Group, *apiKey.GroupID, apiKey.User.ID, model)
 	}
 	now := timezone.Now()
 	text, image = computePeakAwareMultipliers(apiKey, rate, now)
