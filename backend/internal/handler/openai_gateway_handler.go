@@ -740,7 +740,13 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	// 原请求 ctx 的候选池 immutable，不把选中账号写回。非池请求恒不生效。
 	poolDenials := newCompositePoolPlatformDenials()
 	var lastPolicyFailure compositePoolAttemptPolicyFailure
+	if reqStream && !legacyCompact && !nativeV2 {
+		c.Request = c.Request.WithContext(h.gatewayService.WithOpenAIHTTPFirstOutputPolicy(c.Request.Context()))
+	}
 	selectionCtx := c.Request.Context()
+	firstOutputRetryUsed := false
+	var firstOutputRetrySelection *service.AccountSelectionResult
+	var firstOutputRetryDecision service.OpenAIAccountScheduleDecision
 	var (
 		requestPayloadHashComputed bool
 		requestPayloadHashValue    string
@@ -758,24 +764,30 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		// be drained after a disconnect. Re-check the client context before every
 		// account attempt so a canceled request never starts a failover replay.
 		if !openAIRequestAllowsFailoverReplay(c) {
+			releaseCompositePoolSelection(firstOutputRetrySelection)
 			return
 		}
-		// Select account supporting the requested model
-		reqLog.Debug("openai.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
-		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
-			selectionCtx,
-			apiKey.GroupID,
-			previousResponseID,
-			sessionHash,
-			forwardModel,
-			failedAccountIDs,
-			service.OpenAIUpstreamTransportAny,
-			requiredCapability,
-			requireCompact,
-			false,
-			!imageIntent,
-			requestPlatform,
-		)
+		selection, scheduleDecision := firstOutputRetrySelection, firstOutputRetryDecision
+		retryingFirstOutput := selection != nil
+		firstOutputRetrySelection = nil
+		var err error
+		if selection == nil {
+			reqLog.Debug("openai.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+			selection, scheduleDecision, err = h.gatewayService.SelectAccountWithSchedulerForCapability(
+				selectionCtx,
+				apiKey.GroupID,
+				previousResponseID,
+				sessionHash,
+				forwardModel,
+				failedAccountIDs,
+				service.OpenAIUpstreamTransportAny,
+				requiredCapability,
+				requireCompact,
+				false,
+				!imageIntent,
+				requestPlatform,
+			)
+		}
 		if err != nil {
 			if failoverClientGone(c) {
 				reqLog.Info("openai.account_select_aborted_client_disconnected", zap.Error(err))
@@ -947,6 +959,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					return
 				}
 				selectionCtx = retryCtx
+				if retryingFirstOutput {
+					firstOutputTimeoutSwitchCount++
+				}
 				continue
 			}
 		}
@@ -958,6 +973,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if !recordOpenAIProfitVeto(failedAccountIDs, account.ID, &profitVetoCount) {
 				h.handleOpenAIProfitVetoExhausted(c, streamStarted, reqLog, profitVetoCount)
 				return
+			}
+			if retryingFirstOutput {
+				firstOutputTimeoutSwitchCount++
 			}
 			continue
 		}
@@ -984,6 +1002,15 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			attemptChannelBody = openAIModelMappedBody(poolPolicyBody, attemptPolicy.Mapping.Mapped, attemptPolicy.Mapping.MappedModel, h.gatewayService.ReplaceModelInBody)
 		}
 		attemptBody := h.deriveOpenAIForwardAttemptBody(reqLog, attemptChannelBody, account, &passthroughFailoverState)
+		if retryingFirstOutput {
+			if !openAIRequestAllowsFailoverReplay(c) {
+				if accountReleaseFunc != nil {
+					accountReleaseFunc()
+				}
+				return
+			}
+			reqLog.Warn("openai.first_output_timeout_same_account_retry", zap.Int64("account_id", account.ID))
+		}
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			defer func() {
 				if accountReleaseFunc != nil {
@@ -1115,6 +1142,23 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					if !failoverErr.ShouldRetryNextAccount() {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
+					}
+					if !firstOutputRetryUsed && firstOutputTimeoutSwitchCount == 0 &&
+						service.OpenAIHTTPFirstOutputRetryEligible(failoverErr) {
+						firstOutputRetrySelection = h.gatewayService.TryRetryOpenAIHTTPResponsesAccount(
+							selectionCtx, selection, apiKey.GroupID, requestPlatform, forwardModel, requiredCapability, previousResponseID,
+						)
+						if !openAIRequestAllowsFailoverReplay(c) {
+							releaseCompositePoolSelection(firstOutputRetrySelection)
+							return
+						}
+						if firstOutputRetrySelection != nil {
+							firstOutputRetryUsed = true
+							// Retain the continuation ownership decision for this same account.
+							firstOutputRetryDecision = scheduleDecision
+							lastFailoverErr = failoverErr
+							continue
+						}
 					}
 					if openAIFirstOutputFailoverExhausted(failoverErr, &firstOutputTimeoutSwitchCount) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)

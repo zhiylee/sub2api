@@ -233,14 +233,20 @@ func (s *openAIFirstOutputStage) Close() error {
 }
 
 func (s *OpenAIGatewayService) openAIFirstOutputTimeout(reasoningEffort string) time.Duration {
-	if s == nil || s.cfg == nil || s.cfg.Gateway.OpenAIFirstOutputTimeoutSeconds <= 0 {
+	if s == nil || s.cfg == nil {
 		return 0
 	}
-	seconds := s.cfg.Gateway.OpenAIFirstOutputTimeoutSeconds
+	return openAIFirstOutputTimeoutForEffort(s.cfg.Gateway.OpenAIFirstOutputTimeoutSeconds, s.cfg.Gateway.OpenAIHighEffortFirstOutputTimeoutSeconds, reasoningEffort)
+}
+
+func openAIFirstOutputTimeoutForEffort(seconds, highEffortSeconds int, reasoningEffort string) time.Duration {
+	if seconds <= 0 {
+		return 0
+	}
 	switch strings.ToLower(strings.TrimSpace(reasoningEffort)) {
 	case "high", "xhigh", "max":
-		if override := s.cfg.Gateway.OpenAIHighEffortFirstOutputTimeoutSeconds; override > 0 {
-			seconds = override
+		if highEffortSeconds > 0 {
+			seconds = highEffortSeconds
 		}
 	}
 	return time.Duration(seconds) * time.Second

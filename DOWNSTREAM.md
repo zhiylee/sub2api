@@ -45,6 +45,7 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.28..release/
 | MON-001 | 渠道监控缓存命中率仅使用客户流量 | 系统账号继续计入渠道请求量，缓存指标按用户排除 | `1e603f977` |
 | USAGE-001 | 管理后台用量按用户、全部、系统查看 | 范围应用到明细、图表、筛选和导出，兼容官方 Excel 数值费用列 | `d29b5cbcb` |
 | BUILD-001 | Go 1.27.4 工具链 | 自 `v0.2.23` 起由官方覆盖 | `1786061f7` |
+| TIMEOUT-001 | OpenAI HTTP Responses 首输出策略 | 迁移系统设置、媒体计时和原账号的超时重试 | `openai_http_first_output_policy.go`、`openai_http_responses_retry_selection.go` |
 
 HTTP Responses 与 WS 转 HTTP 每轮重放共用 `backend/internal/pkg/codexcontext` 中的官方预筛选和归一化。
 官方支持的 Page、`agent.browser_tabs` 和其他 `agent.*` 上下文沿用各自的文本校验和格式。
@@ -58,6 +59,10 @@ Fast 配置存储在 `accounts.extra`。免费 Fast 和免费 Ultra Fast 复用 
 以同一份 token 和定价重算 Standard 客户扣费，保留实际档位和对应的总费用。
 账号设置、分组设置和全局策略的优先关系见
 [账号级 Fast 说明](backend/dev-docs/openai-account-fast.md)。
+
+TIMEOUT-001 将 HTTP Responses 的两档首输出等待时长和原号重试开关存入现有系统设置表。
+等待时长未设置时从启动配置继承，WS v2 透传从启动配置读取。原号重试默认关闭，开启时每个请求在首次首输出超时后最多增加一次原号尝试。
+同步官方时核对 Responses 的首输出计时、原账号准入、媒体流空闲间隔和管理后台设置。官方覆盖相同行为后，逐项退役二开接入。
 
 BILL-002 把 `group_rate_multiplier` 存在现有分组 `model_pricing` 价卡。按客户端模型名匹配，
 用户专属倍率优先，随后是模型倍率和分组倍率，Token 计费再叠加订阅高峰倍率。

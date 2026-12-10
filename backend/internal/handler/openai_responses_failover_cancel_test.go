@@ -51,7 +51,11 @@ func (u *openAIResponsesFailoverCancelUpstream) calls() []int64 {
 
 func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream) *OpenAIGatewayHandler {
 	t.Helper()
-	accounts := []service.Account{
+	return newOpenAIResponsesFailoverTestHandlerWithSettings(t, upstream, openAIResponsesFailoverTestAccounts(), &config.Config{RunMode: config.RunModeSimple}, nil)
+}
+
+func openAIResponsesFailoverTestAccounts() openAIImagesFailoverAccountRepo {
+	return openAIImagesFailoverAccountRepo{accounts: []service.Account{
 		{
 			ID:          1,
 			Name:        "responses-account-1",
@@ -74,9 +78,11 @@ func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream service.HTTPUp
 			Priority:    1,
 			Credentials: map[string]any{"access_token": "token-2"},
 		},
-	}
-	accountRepo := openAIImagesFailoverAccountRepo{accounts: accounts}
-	cfg := &config.Config{RunMode: config.RunModeSimple}
+	}}
+}
+
+func newOpenAIResponsesFailoverTestHandlerWithSettings(t *testing.T, upstream service.HTTPUpstream, accountRepo service.AccountRepository, cfg *config.Config, settings *service.SettingService) *OpenAIGatewayHandler {
+	t.Helper()
 	gatewayService := service.NewOpenAIGatewayService(
 		accountRepo,
 		nil,
@@ -98,7 +104,7 @@ func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream service.HTTPUp
 		nil,
 		nil,
 		nil,
-		nil,
+		settings,
 		nil,
 	)
 	billingService := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
