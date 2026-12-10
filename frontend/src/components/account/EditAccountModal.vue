@@ -2254,12 +2254,30 @@
                 class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500"
                 :data-testid="`openai-endpoint-capability-${option.value}`"
                 :checked="openAIEndpointCapabilities.includes(option.value)"
-                @change="toggleOpenAIEndpointCapability(option.value, $event)"
+                @change="toggleOpenAIEndpointCapability(option.value)"
               />
               <span class="text-gray-700 dark:text-gray-200">{{ option.label }}</span>
             </label>
+            <label
+              class="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-dark-600"
+            >
+              <input
+                v-model="openAIAlphaSearchEnabled"
+                type="checkbox"
+                class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500"
+                data-testid="openai-endpoint-capability-alpha_search"
+              />
+              <span class="text-gray-700 dark:text-gray-200">{{ t('admin.openAIAlphaSearch.label') }}</span>
+            </label>
           </div>
           <p class="input-hint">{{ t('admin.accounts.openai.endpointCapabilitiesDesc') }}</p>
+          <OpenAIAlphaSearchSettings
+            v-if="!isSparkShadow"
+            class="mt-2"
+            :account-id="account.id"
+            :extra="account.extra"
+            :settings-changed="openAIAlphaSearchSettingsChanged"
+          />
         </div>
       </div>
 
@@ -3552,6 +3570,9 @@ import type {
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
+import OpenAIAlphaSearchSettings from './OpenAIAlphaSearchSettings.vue'
+import { applyOpenAIAlphaSearchSetting, isOpenAIAlphaSearchEnabled } from './openAIAlphaSearch'
+import { applyOpenAIEndpointCapabilities, readOpenAIEndpointCapabilities } from './openAIEndpointCapabilities'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
@@ -4349,6 +4370,7 @@ const ignoreDefaultTierDowngrade = computed<boolean>(() =>
 const editPlanType = ref<string>('')
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
+const openAIAlphaSearchEnabled = ref(true)
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
@@ -4521,60 +4543,16 @@ const openAITextGenerationCapabilityEnabled = computed(() =>
   openAIEndpointCapabilities.value.includes('chat_completions')
 )
 
-const normalizeOpenAIEndpointCapabilities = (values: OpenAIEndpointCapability[]) => {
-  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings', 'seedance']
-  const selected = allowed.filter((value) => values.includes(value))
-  return selected.length > 0 ? selected : ['chat_completions', 'embeddings'] as OpenAIEndpointCapability[]
-}
-
-const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): OpenAIEndpointCapability[] => {
-  const raw = credentials?.openai_capabilities
-  if (Array.isArray(raw)) {
-    return normalizeOpenAIEndpointCapabilities(
-      raw.filter((value): value is OpenAIEndpointCapability =>
-        value === 'chat_completions' || value === 'embeddings' || value === 'seedance'
-      )
-    )
-  }
-  if (raw !== null && typeof raw === 'object') {
-    const capabilityMap = raw as Record<string, unknown>
-    return normalizeOpenAIEndpointCapabilities(
-      openAIEndpointCapabilityOptions.value
-        .map((option) => option.value)
-        .filter((value) => capabilityMap[value] === true)
-    )
-  }
-  return ['chat_completions', 'embeddings']
-}
-
-const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability, event?: Event) => {
-  if (openAIEndpointCapabilities.value.includes(capability)) {
-    if (openAIEndpointCapabilities.value.length <= 1) {
-      const input = event?.target as HTMLInputElement | null
-      if (input) input.checked = true
-      return
-    }
-    openAIEndpointCapabilities.value = openAIEndpointCapabilities.value.filter(
-      (value) => value !== capability
-    )
+const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability) => {
+  const capabilities = openAIEndpointCapabilities.value
+  if (capabilities.includes(capability)) {
+    openAIEndpointCapabilities.value = capabilities.filter((value) => value !== capability)
     if (!openAITextGenerationCapabilityEnabled.value) {
       openAIResponsesMode.value = 'auto'
     }
-    return
+  } else {
+    openAIEndpointCapabilities.value = [...capabilities, capability]
   }
-  openAIEndpointCapabilities.value = normalizeOpenAIEndpointCapabilities([
-    ...openAIEndpointCapabilities.value,
-    capability
-  ])
-}
-
-const applyOpenAIEndpointCapabilities = (credentials: Record<string, unknown>) => {
-  const capabilities = normalizeOpenAIEndpointCapabilities(openAIEndpointCapabilities.value)
-  if (capabilities.length === 2 && !capabilities.includes('seedance')) {
-    delete credentials.openai_capabilities
-    return
-  }
-  credentials.openai_capabilities = capabilities
 }
 const normalizeOpenAIResponsesMode = (mode: unknown): OpenAIResponsesMode => {
   if (mode === 'force_responses' || mode === 'force_chat_completions') {
@@ -4799,6 +4777,19 @@ const applyOpenAIModelMappingCredentials = (credentials: Record<string, unknown>
   }
 }
 
+const openAIAlphaSearchSettings = computed(() => JSON.stringify({
+  baseURL: editBaseUrl.value.trim() || defaultBaseUrl.value,
+  proxyID: form.proxy_id,
+  modelMapping: buildModelRestrictionMapping(),
+  headerOverrides: headerOverrideEnabled.value ? headerOverrideRows.value : null,
+  passthrough: openaiPassthroughEnabled.value,
+  passthroughModelFilter: openaiPassthroughModelFilterEnabled.value
+}))
+const savedOpenAIAlphaSearchSettings = ref('')
+const openAIAlphaSearchSettingsChanged = computed(() =>
+  Boolean(editApiKey.value.trim()) || openAIAlphaSearchSettings.value !== savedOpenAIAlphaSearchSettings.value
+)
+
 const syncFormFromAccount = (newAccount: Account | null) => {
   if (!newAccount) {
     return
@@ -4880,6 +4871,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   editPlanType.value = ''
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
+  openAIAlphaSearchEnabled.value = isOpenAIAlphaSearchEnabled(newAccount.extra)
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openAICompactModelMappings.value = []
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
@@ -5277,6 +5269,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     newAccount.platform === 'openai' && newAccount.type === 'apikey' &&
     isCustomOpenAIBaseUrl(editBaseUrl.value) && extra?.[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] === true
   savedBillingBaseUrl.value = billingBaseUrl.value
+  savedOpenAIAlphaSearchSettings.value = openAIAlphaSearchSettings.value
 }
 
 async function loadTLSProfiles() {
@@ -5893,6 +5886,14 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 const handleSubmit = async () => {
   if (!props.account) return
   const accountID = props.account.id
+  if (
+    props.account.platform === 'openai' && props.account.type === 'apikey' &&
+    !openAIAlphaSearchEnabled.value &&
+    openAIEndpointCapabilities.value.length === 0
+  ) {
+    appStore.showError(t('admin.openAIAlphaSearch.endpointRequired'))
+    return
+  }
 
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
     appStore.showError(t('admin.accounts.pleaseSelectStatus'))
@@ -6026,7 +6027,7 @@ const handleSubmit = async () => {
         newCredentials.model_mapping = currentCredentials.model_mapping
       }
       if (props.account.platform === 'openai') {
-        applyOpenAIEndpointCapabilities(newCredentials)
+        applyOpenAIEndpointCapabilities(newCredentials, openAIEndpointCapabilities.value)
         const compactModelMapping = buildModelMappingObject('mapping', [], openAICompactModelMappings.value)
         if (compactModelMapping) {
           newCredentials.compact_model_mapping = compactModelMapping
@@ -6489,6 +6490,10 @@ const handleSubmit = async () => {
     if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token' || props.account.type === 'apikey')) {
       const currentExtra = (props.account.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
+      applyOpenAIAlphaSearchSetting(
+        newExtra,
+        props.account.type === 'apikey' ? openAIAlphaSearchEnabled.value : undefined
+      )
       const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
       const hadCodexRequestCompression = currentExtra.codex_request_compression === true
       if (props.account.type === 'oauth' || props.account.type === 'setup-token') {

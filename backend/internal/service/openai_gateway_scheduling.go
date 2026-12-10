@@ -534,6 +534,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 		}
 		return "capability_mismatch"
 	}
+	if !matchesOpenAIAlphaSearchProbeTier(ctx, account, requiredCapability) {
+		return "alpha_search_unconfirmed"
+	}
 	if requireCompact && openAICompactSupportTier(account) == 0 {
 		return "compact_unsupported"
 	}

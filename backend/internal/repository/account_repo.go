@@ -679,7 +679,12 @@ func lockAndMergeAccountProbeExtra(
 			extra -> 'opencode_go_usage_snapshot',
 			extra -> 'grok_observed_models',
 			extra -> 'upstream_model_metadata',
-			extra -> 'upstream_billing_group_sync_enabled'
+			extra -> 'upstream_billing_group_sync_enabled',
+			jsonb_build_object(
+				'openai_alpha_search_mode', extra -> 'openai_alpha_search_mode',
+				'openai_alpha_search_probe', extra -> 'openai_alpha_search_probe',
+				'endpoint_selection_changed', credentials -> 'openai_capabilities' IS DISTINCT FROM $4::jsonb -> 'openai_capabilities'
+			)
 		FROM accounts
 		WHERE id = $1 AND deleted_at IS NULL
 		FOR NO KEY UPDATE
@@ -711,6 +716,7 @@ func lockAndMergeAccountProbeExtra(
 		currentOpenCodeSnapshot        []byte
 		currentGrokObservedModels      []byte
 		currentUpstreamModelMetadata   []byte
+		currentAlphaSearchExtra        []byte
 	)
 	if err := rows.Scan(
 		&identityUnchanged,
@@ -728,6 +734,7 @@ func lockAndMergeAccountProbeExtra(
 		&currentGrokObservedModels,
 		&currentUpstreamModelMetadata,
 		&currentGroupSyncEnabled,
+		&currentAlphaSearchExtra,
 	); err != nil {
 		return nil, err
 	}
@@ -736,6 +743,9 @@ func lockAndMergeAccountProbeExtra(
 	}
 
 	extra := copyJSONMap(normalizeJSONMap(account.Extra))
+	if err := mergeAlphaSearchAccountExtra(extra, account, currentAlphaSearchExtra, identityUnchanged, settings.AlphaSearchMode); err != nil {
+		return nil, err
+	}
 	for _, key := range []string{
 		service.UpstreamBillingProbeEnabledExtraKey,
 		service.UpstreamBillingRateSyncEnabledExtraKey,
@@ -924,6 +934,7 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 					)
 				THEN COALESCE(extra, '{}'::jsonb)
 					- 'upstream_billing_probe'
+					- 'openai_alpha_search_probe'
 					- 'opencode_go_usage_auto_refresh'
 					- 'opencode_go_usage_snapshot'
 					- 'ollama_cloud_usage_session'
@@ -943,6 +954,7 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 					)
 				THEN COALESCE(extra, '{}'::jsonb)
 					- 'upstream_billing_probe'
+					- 'openai_alpha_search_probe'
 					- 'ollama_cloud_usage_session'
 					- 'ollama_cloud_usage_auto_refresh'
 					- 'ollama_cloud_usage_snapshot'
@@ -950,7 +962,7 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 				-- 身份变化，丢弃 stale 快照。
 				WHEN type = 'apikey'
 					AND credentials IS DISTINCT FROM $1::jsonb
-				THEN COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe'
+				THEN COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'openai_alpha_search_probe'
 				ELSE extra
 			END,
 			updated_at = NOW()
@@ -2883,6 +2895,7 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		return scoped.UpdateExtra(ctx, id, updates)
 	}
 	updates = stripCodexFingerprintSeedFromExtraUpdate(updates)
+	updates = stripAlphaSearchProbeFromExtraUpdate(updates)
 	if len(updates) == 0 {
 		return nil
 	}
@@ -2912,6 +2925,13 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		}
 	}
 	extraExpression := "COALESCE(extra, '{}'::jsonb) || $1::jsonb"
+	if _, setsAlphaSearchMode := updates[service.OpenAIAlphaSearchModeExtraKey]; setsAlphaSearchMode {
+		if err := validateLockedOpenAIEndpointSelection(ctx, client, []int64{id}, nil, updates); err != nil {
+			return err
+		}
+		extraExpression = invalidateAlphaSearchProbeSQL(extraExpression,
+			"extra -> 'openai_alpha_search_mode' IS DISTINCT FROM $1::jsonb -> 'openai_alpha_search_mode'")
+	}
 	if clearProbeSnapshot {
 		extraExpression = "(" + extraExpression + ") - 'upstream_billing_probe'"
 	}
@@ -3167,6 +3187,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		return 0, nil
 	}
 	updates.Extra = stripCodexFingerprintSeedFromExtraUpdate(updates.Extra)
+	updates.Extra = stripAlphaSearchProbeFromExtraUpdate(updates.Extra)
 
 	setClauses := make([]string, 0, 8)
 	args := make([]any, 0, 8)
@@ -3294,10 +3315,18 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 				" AND COALESCE(btrim("+credentialPlaceholder+"::jsonb ->> 'account_mode') <> 'zen', true) IS NOT TRUE")
 	}
 
+	alphaSearchChanges := make([]string, 0, 3)
+	if credentialPlaceholder != "" {
+		alphaSearchChanges = append(alphaSearchChanges,
+			"credentials IS DISTINCT FROM (COALESCE(credentials, '{}'::jsonb) || "+credentialPlaceholder+"::jsonb)")
+	}
+	if ollamaProxyIdentityChanged != "" {
+		alphaSearchChanges = append(alphaSearchChanges, ollamaProxyIdentityChanged)
+	}
 	_, changesBaseURL := updates.Credentials["base_url"]
 	_, explicitTier := updates.Extra[service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey]
 	resetTier := changesBaseURL && !explicitTier
-	if resetTier || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
+	if resetTier || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || len(alphaSearchChanges) > 0 || updates.EnsureCodexFingerprintSeed {
 		extraExpression := "COALESCE(extra, '{}'::jsonb)"
 		if resetTier {
 			extraExpression = "(CASE WHEN platform = 'openai' AND (credentials ->> 'base_url') IS DISTINCT FROM (" + credentialPlaceholder + "::jsonb ->> 'base_url') THEN " + extraExpression + " - '" + service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey + "' ELSE " + extraExpression + " END)"
@@ -3308,6 +3337,10 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 				return 0, err
 			}
 			extraExpression += " || $" + itoa(idx) + "::jsonb"
+			if _, setsAlphaSearchMode := updates.Extra[service.OpenAIAlphaSearchModeExtraKey]; setsAlphaSearchMode {
+				alphaSearchChanges = append(alphaSearchChanges,
+					"extra -> 'openai_alpha_search_mode' IS DISTINCT FROM $"+itoa(idx)+"::jsonb -> 'openai_alpha_search_mode'")
+			}
 			args = append(args, payload)
 			idx++
 			if upstreamBillingProbeExplicitlyDisabled(updates.Extra) || upstreamBillingProbeSnapshotClearRequested(updates.Extra) {
@@ -3380,6 +3413,10 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		if len(caseBranches) > 0 {
 			extraExpression = "CASE" + strings.Join(caseBranches, "") + " ELSE " + extraExpression + " END"
 		}
+		if len(alphaSearchChanges) > 0 {
+			extraExpression = invalidateAlphaSearchProbeSQL(extraExpression,
+				"platform = 'openai' AND type = 'apikey' AND ("+strings.Join(alphaSearchChanges, " OR ")+")")
+		}
 		if updates.EnsureCodexFingerprintSeed {
 			extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
 		}
@@ -3419,6 +3456,9 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			exec = tx.Client()
 		}
 	}
+	if err := validateLockedOpenAIEndpointSelection(ctx, exec, ids, updates.Credentials, updates.Extra); err != nil {
+		return 0, err
+	}
 
 	result, err := exec.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -3454,7 +3494,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 	}
 	if rows > 0 && contextTx == nil {
-		shouldSync := false
+		_, shouldSync := updates.Extra[service.OpenAIAlphaSearchModeExtraKey]
 		if updates.Status != nil && (*updates.Status == service.StatusError || *updates.Status == service.StatusDisabled) {
 			shouldSync = true
 		}
@@ -4223,7 +4263,7 @@ func (r *accountRepository) RevertProxyFallback(ctx context.Context, accountID i
 	res, err := r.sql.ExecContext(ctx, `
 		UPDATE accounts SET
 			extra=CASE WHEN type='apikey' AND proxy_id IS DISTINCT FROM proxy_fallback_origin_id
-				THEN extra - 'upstream_billing_probe' ELSE extra END,
+				THEN extra - 'upstream_billing_probe' - 'openai_alpha_search_probe' ELSE extra END,
 			proxy_id=proxy_fallback_origin_id, proxy_fallback_origin_id=NULL, updated_at=NOW()
 		WHERE id=$1 AND proxy_fallback_origin_id IS NOT NULL AND deleted_at IS NULL`, accountID)
 	if err != nil {

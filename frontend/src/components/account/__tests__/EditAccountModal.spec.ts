@@ -1497,6 +1497,30 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_responses_supported).toBe(false)
   })
 
+  it('clears the Alpha Search override without submitting managed probe results', async () => {
+    const account = buildAccount()
+    account.extra = {
+      openai_alpha_search_mode: 'disabled',
+      openai_alpha_search_probe: { verdict: 'unsupported' },
+      openai_responses_supported: true
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    const search = wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-alpha_search"]')
+    expect(search.element.checked).toBe(false)
+    await search.setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra?.openai_alpha_search_mode).toBe('auto')
+    expect(extra?.openai_responses_supported).toBe(true)
+    expect(extra).not.toHaveProperty('openai_alpha_search_probe')
+  })
+
   it('submits the account upstream billing auto-probe setting', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()
@@ -1742,41 +1766,68 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(['chat_completions', 'seedance'])
   })
 
-  it('keeps at least one OpenAI APIKey endpoint capability selected', async () => {
+  it('defaults Alpha Search on for existing accounts and supports a search-only account', async () => {
     const account = buildAccount()
-    updateAccountMock.mockReset()
-    checkMixedChannelRiskMock.mockReset()
-    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
-    updateAccountMock.mockResolvedValue(account)
+    account.credentials.openai_capabilities = ['embeddings']
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
 
     const wrapper = mountModal(account)
-
-    const chatCheckbox = wrapper.get<HTMLInputElement>(
-      '[data-testid="openai-endpoint-capability-chat_completions"]'
-    )
-    const embeddingsCheckbox = wrapper.get<HTMLInputElement>(
-      '[data-testid="openai-endpoint-capability-embeddings"]'
-    )
-
-    expect(chatCheckbox.element.checked).toBe(true)
-    expect(embeddingsCheckbox.element.checked).toBe(true)
-
-    await embeddingsCheckbox.setValue(false)
-
-    expect(chatCheckbox.element.checked).toBe(true)
-    expect(embeddingsCheckbox.element.checked).toBe(false)
-
-    await chatCheckbox.setValue(false)
-
-    expect(chatCheckbox.element.checked).toBe(true)
-    expect(embeddingsCheckbox.element.checked).toBe(false)
-
+    const search = wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-alpha_search"]')
+    expect(search.element.checked).toBe(true)
+    await wrapper.get('[data-testid="openai-endpoint-capability-embeddings"]').setValue(false)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual([
-      'chat_completions'
-    ])
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload?.credentials?.openai_capabilities).toEqual({
+      chat_completions: false,
+      embeddings: false,
+      seedance: false
+    })
+    expect(payload?.extra).not.toHaveProperty('openai_alpha_search_mode')
+  })
+
+  it('keeps explicit search-only settings and rejects turning off the last endpoint', async () => {
+    const account = buildAccount()
+    account.credentials.openai_capabilities = { chat_completions: false, embeddings: false, seedance: false }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+
+    const wrapper = mountModal(account)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-chat_completions"]').element.checked).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-embeddings"]').element.checked).toBe(false)
+    const search = wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-alpha_search"]')
+    expect(search.element.checked).toBe(true)
+    await search.setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    expect(search.element.checked).toBe(false)
+  })
+
+  it('does not submit an unchanged Alpha Search override when changing another endpoint', async () => {
+    const account = buildAccount()
+    account.extra = { openai_alpha_search_mode: 'disabled', openai_alpha_search_probe: { verdict: 'unsupported' } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="openai-endpoint-capability-embeddings"]').setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload?.credentials?.openai_capabilities).toEqual(['chat_completions'])
+    expect(payload?.extra).not.toHaveProperty('openai_alpha_search_mode')
+    expect(payload?.extra).not.toHaveProperty('openai_alpha_search_probe')
+  })
+
+  it('uses the saved upstream settings for Alpha Search probes', async () => {
+    const wrapper = mountModal(buildAccount())
+    const probe = wrapper.get<HTMLButtonElement>('[data-testid="openai-alpha-search-probe"]')
+    expect(probe.element.disabled).toBe(false)
+    await wrapper.get('input[type="password"]').setValue('updated-api-key')
+    expect(probe.element.disabled).toBe(true)
   })
 
   it('disables text generation protocol when only embeddings requests are accepted', async () => {

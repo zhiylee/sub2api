@@ -280,6 +280,9 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			}
 			mergedCredentials := mergeCodexImportCredentials(existing.Credentials, credentials, item)
 			mergedExtra := mergeCodexImportMap(existing.Extra, extra)
+			// A token import does not edit endpoint settings. Preserve any
+			// concurrent search setting change in the locked account update.
+			delete(mergedExtra, service.OpenAIAlphaSearchModeExtraKey)
 			updateInput := &service.UpdateAccountInput{
 				Credentials:        mergedCredentials,
 				Extra:              mergedExtra,
