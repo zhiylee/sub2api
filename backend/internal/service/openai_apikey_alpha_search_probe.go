@@ -237,7 +237,7 @@ func (s *OpenAIGatewayService) observeOpenAIAlphaSearchResponse(ctx context.Cont
 func persistOpenAIAlphaSearchProbe(ctx context.Context, repo AccountRepository, account *Account, probe OpenAIAlphaSearchProbe) error {
 	store, ok := repo.(OpenAIAlphaSearchProbeRepository)
 	if !ok {
-		return fmt.Errorf("Alpha Search probe persistence is unavailable")
+		return errors.New("alpha search probe persistence is unavailable")
 	}
 	return store.UpdateOpenAIAlphaSearchProbe(ctx, account, probe)
 }

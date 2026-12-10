@@ -19,7 +19,8 @@ func TestAlphaSearchCompatibilityFailoverDoesNotPenalizeRelay(t *testing.T) {
 	account.Credentials["pool_mode_retry_status_codes"] = []any{http.StatusInternalServerError}
 	account.Credentials["custom_error_codes_enabled"] = true
 	account.Credentials["custom_error_codes"] = []any{http.StatusInternalServerError}
-	upstream := svc.httpUpstream.(*httpUpstreamRecorder)
+	upstream, ok := svc.httpUpstream.(*httpUpstreamRecorder)
+	require.True(t, ok)
 	upstream.resp = &http.Response{
 		StatusCode: http.StatusInternalServerError,
 		Header:     http.Header{"Content-Type": {"application/json"}},
@@ -93,7 +94,8 @@ func TestOpenAIAlphaSearchUsesUpstreamReference(t *testing.T) {
 
 func TestForwardAlphaSearchRejectsInvalidSuccessBeforeBinding(t *testing.T) {
 	svc, _, account, c, _, payload := newAlphaSearchAPIKeyBadRequestFixture(t, "")
-	upstream := svc.httpUpstream.(*httpUpstreamRecorder)
+	upstream, ok := svc.httpUpstream.(*httpUpstreamRecorder)
+	require.True(t, ok)
 	upstream.resp = &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": {"text/html"}},
