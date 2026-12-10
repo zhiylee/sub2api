@@ -162,7 +162,8 @@ type SettingService struct {
 	openAIQuotaAutoPauseSettingsCache atomic.Value // *cachedOpenAIQuotaAutoPauseSettings
 	openAIQuotaAutoPauseSettingsSF    singleflight.Group
 	openAIAPIKeyHealthBreakerCache    atomic.Value // *cachedOpenAIAPIKeyHealthBreakerSettings
-	openAIHTTPFirstOutputSettings    openAIHTTPFirstOutputSettingsCache
+	openAIHTTPFirstOutputSettings     openAIHTTPFirstOutputSettingsCache
+	accountErrorPolicyDefaults        accountErrorPolicyDefaultsCache
 
 	channelMonitorRuntimeListenersMu sync.Mutex
 	channelMonitorRuntimeListeners   []func()

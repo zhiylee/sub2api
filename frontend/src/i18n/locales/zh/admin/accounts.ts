@@ -1030,11 +1030,12 @@ export default {
       poolMode: '池模式',
       poolModeHint: '上游为账号池时启用，错误不标记本地账号状态',
       poolModeInfo:
-        '启用后，上游 429/403/401 错误将自动重试而不标记账号限流或错误，适用于上游指向另一个 sub2api 实例的场景。',
+        '按下方配置重试同一账号，适用于上游指向另一个 sub2api 实例的场景。',
       poolModeRetryCount: '同账号重试次数',
       poolModeRetryCountHint: '仅在池模式下生效。0 表示不原地重试；默认 {default}，最大 {max}。',
       poolModeRetryStatusCodes: '同账号重试状态码',
-      poolModeRetryStatusCodesHint: '仅在池模式下生效。以英文逗号分隔的 HTTP 状态码（100-599），命中时触发同账号重试。留空使用默认值（{default}）。',
+      poolModeRetryStatusCodesHint: '以英文逗号分隔的 HTTP 状态码（100-599），命中时触发同账号重试。留空使用系统默认值。',
+      poolModeRetryStatusCodesDisabled: '关闭按状态码触发的同账号重试',
       explicitCacheUpstream: '上游支持显式缓存',
       explicitCacheUpstreamHint: '仅当上游是已支持显式缓存的本系统时开启',
       explicitCacheUpstreamInfo:
@@ -1043,6 +1044,8 @@ export default {
       explicitCacheUpstreamMaxTTLHint: '填写上游网关允许的最长有效期，超出的请求不会发往该账号；留空沿用本站上限。',
       customErrorCodes: '自定义错误码',
       customErrorCodesHint: '仅对选中的错误码停止调度',
+      customErrorCodesUseSystemDefault: '使用系统默认名单',
+      customErrorCodesUseSystemDefaultHint: '系统名单为空时，按关闭自定义错误码处理。',
       customErrorCodesWarning:
         '自定义错误码仅用于筛选常规的账号错误处理（如停止调度、限流标记），不决定请求是否重试或切换账号。未选中的错误仍可能触发重试或切换账号，最终返回给客户端的状态码取决于网关路径和错误透传规则，并非统一返回 500。列表为空时不做筛选。',
       customErrorCodes429Warning:

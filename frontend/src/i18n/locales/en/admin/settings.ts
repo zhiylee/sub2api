@@ -1109,6 +1109,17 @@ export default {
         securityWarning: 'Warning: This key provides full admin access. Keep it secure.',
         usage: 'Usage: Add to request header - x-api-key: <your-admin-api-key>'
       },
+      accountErrorPolicyDefaults: {
+        title: 'Account Error Handling Defaults',
+        description: 'Enter HTTP status codes from 100 to 599, separated by commas.',
+        retryCodes: 'Same-Account Retry Status Codes',
+        retryCodesHint: 'Applies to pool-mode accounts that inherit the system default. Leave blank to use 401, 403, and 429.',
+        customErrorCodes: 'Custom Error Codes',
+        customErrorCodesHint: 'Applies to API key accounts that inherit the system default. Leave blank to disable custom error codes for these accounts.',
+        invalidCodes: 'Each entry must be a three-digit integer from 100 to 599.',
+        loadFailed: 'Failed to load account error handling defaults',
+        saveFailed: 'Failed to save account error handling defaults'
+      },
       overloadCooldown: {
         title: '529 Overload Cooldown',
         description: 'Configure account scheduling pause strategy when upstream returns 529 (overloaded)',
