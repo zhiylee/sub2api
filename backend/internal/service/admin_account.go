@@ -125,6 +125,7 @@ var duplicateAccountDiscardedExtraKeys = map[string]struct{}{
 	"grok_usage_snapshot":                    {},
 	"grok_billing_snapshot":                  {},
 	"openai_responses_supported":             {},
+	OpenAIAlphaSearchProbeExtraKey:           {},
 	"openai_compact_supported":               {},
 	"openai_compact_checked_at":              {},
 	"openai_compact_last_status":             {},
@@ -425,6 +426,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	if err := ValidateOpenAIAccountFastExtra(accountExtra); err != nil {
 		return nil, err
 	}
+	if _, err := normalizeOpenAIAlphaSearchModeExtra(input.Platform, input.Type, accountExtra); err != nil {
+		return nil, err
+	}
 	if input.Platform == PlatformTypeSafe && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
 	}
@@ -454,6 +458,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		Priority:    input.Priority,
 		Status:      StatusActive,
 		Schedulable: true,
+	}
+	if err := account.ValidateOpenAIAPIKeyEndpointSelection(); err != nil {
+		return nil, err
 	}
 	groupSync := input.GroupSyncEnabled != nil && *input.GroupSyncEnabled
 	if groupSync && input.ProbeEnabled != nil && !*input.ProbeEnabled {
@@ -621,9 +628,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	// B2-③ 保存期无价门禁的触发判定快照：必须在应用本次请求的变更之前采集。
 	prevPlatform := account.Platform
+	previousEndpointSelection := account.Credentials[OpenAIEndpointCapabilitiesCredentialKey]
 	prevOutboundSet := append([]string(nil), ollamaCloudOutboundModelNames(account)...)
 	prevSchedulable := ollamaCloudSchedulableBySave(account)
 	var normalizedExtra map[string]any
+	var alphaSearchMode *OpenAIAlphaSearchMode
 	if input.Extra != nil {
 		if err := ValidateOpenAIAccountFastExtra(input.Extra); err != nil {
 			return nil, err
@@ -639,6 +648,15 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		effectiveType := account.Type
 		if input.Type != "" {
 			effectiveType = input.Type
+		}
+		alphaSearchMode, err = normalizeOpenAIAlphaSearchModeExtra(account.Platform, effectiveType, normalizedExtra)
+		if err != nil {
+			return nil, err
+		}
+		if alphaSearchMode == nil && SupportsOpenAIAlphaSearchMode(account.Platform, effectiveType) {
+			if currentMode, ok := account.Extra[OpenAIAlphaSearchModeExtraKey]; ok {
+				normalizedExtra[OpenAIAlphaSearchModeExtraKey] = currentMode
+			}
 		}
 		normalizedExtra, err = normalizeOpenAIAutoResetCreditExtra(account.Platform, effectiveType, account.IsShadow(), normalizedExtra)
 		if err != nil {
@@ -956,6 +974,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 				ProbeEnabled: requestedProbeEnabledUpdate, RateSyncEnabled: requestedRateSyncEnabledUpdate,
 				GroupSyncEnabled: groupSyncUpdate, RateMultiplier: input.RateMultiplier,
 				SetName: input.Name != "", SetNotes: input.Notes != nil,
+				AlphaSearchMode: alphaSearchMode,
 			},
 		); err != nil {
 			return nil, err
@@ -963,6 +982,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		billingSettingsAppliedAtomically = true
 	}
 	if !billingSettingsAppliedAtomically {
+		if alphaSearchMode != nil || !reflect.DeepEqual(previousEndpointSelection, account.Credentials[OpenAIEndpointCapabilitiesCredentialKey]) {
+			if err := account.ValidateOpenAIAPIKeyEndpointSelection(); err != nil {
+				return nil, err
+			}
+		}
 		if err := s.accountRepo.Update(ctx, account); err != nil {
 			return nil, err
 		}
@@ -1015,6 +1039,16 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	}
 	updates = sanitizedCodexFingerprintExtraUpdates(updates)
 	updates = stripOpenAIAutoResetCreditManagedExtra(updates, true)
+	delete(updates, OpenAIAlphaSearchProbeExtraKey)
+	if _, supplied := updates[OpenAIAlphaSearchModeExtraKey]; supplied {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if _, err := normalizeOpenAIAlphaSearchModeExtra(account.Platform, account.Type, updates); err != nil {
+			return err
+		}
+	}
 	delete(updates, UpstreamBillingProbeEnabledExtraKey)
 	delete(updates, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(updates, UpstreamBillingGroupSyncEnabledExtraKey)
@@ -1064,6 +1098,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	// Managed probe/session state may only enter through dedicated typed endpoints.
 	input.Extra = sanitizedCodexFingerprintExtraUpdates(input.Extra)
 	input.Extra = stripOpenAIAutoResetCreditManagedExtra(input.Extra, true)
+	delete(input.Extra, OpenAIAlphaSearchProbeExtraKey)
 	delete(input.Extra, UpstreamBillingProbeEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingGroupSyncEnabledExtraKey)
@@ -1121,6 +1156,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	for _, account := range cachedTargets {
 		if account != nil {
 			targetsByID[account.ID] = account
+			if _, err := normalizeOpenAIAlphaSearchModeExtra(account.Platform, account.Type, input.Extra); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if openAISettings.any() {

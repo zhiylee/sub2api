@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -12,12 +13,13 @@ type bulkOpenAISettings struct {
 	longContextBilling      bool
 	endpointCapabilities    bool
 	responsesMode           bool
+	alphaSearchMode         bool
 	capabilitiesIncludeChat bool
 	forcedResponsesMode     bool
 }
 
 func (s bulkOpenAISettings) any() bool {
-	return s.longContextBilling || s.endpointCapabilities || s.responsesMode
+	return s.longContextBilling || s.endpointCapabilities || s.responsesMode || s.alphaSearchMode
 }
 
 func normalizeBulkOpenAISettings(input *BulkUpdateAccountsInput) (bulkOpenAISettings, error) {
@@ -32,15 +34,18 @@ func normalizeBulkOpenAISettings(input *BulkUpdateAccountsInput) (bulkOpenAISett
 			return settings, err
 		}
 	}
+	if _, exists := input.Extra[OpenAIAlphaSearchModeExtraKey]; exists {
+		settings.alphaSearchMode = true
+	}
 
-	if raw, exists := input.Credentials[openAIEndpointCapabilitiesCredentialKey]; exists {
+	if raw, exists := input.Credentials[OpenAIEndpointCapabilitiesCredentialKey]; exists {
 		settings.endpointCapabilities = true
 		capabilities, includeChat, err := normalizeBulkOpenAIEndpointCapabilities(raw)
 		if err != nil {
 			return settings, err
 		}
 		settings.capabilitiesIncludeChat = includeChat
-		input.Credentials[openAIEndpointCapabilitiesCredentialKey] = capabilities
+		input.Credentials[OpenAIEndpointCapabilitiesCredentialKey] = capabilities
 	}
 
 	if raw, exists := input.Extra[openai_compat.ExtraKeyResponsesMode]; exists {
@@ -75,7 +80,7 @@ func normalizeBulkOpenAIEndpointCapabilities(raw any) (any, bool, error) {
 		return nil, true, nil
 	}
 
-	values := make([]string, 0, 2)
+	selected := make(map[string]bool, 3)
 	switch typed := raw.(type) {
 	case []any:
 		for _, item := range typed {
@@ -83,19 +88,29 @@ func normalizeBulkOpenAIEndpointCapabilities(raw any) (any, bool, error) {
 			if !ok {
 				return nil, false, invalidBulkOpenAIEndpointCapabilities()
 			}
-			values = append(values, value)
+			selected[value] = true
 		}
 	case []string:
-		values = append(values, typed...)
+		for _, value := range typed {
+			selected[value] = true
+		}
+	case map[string]any:
+		for capability, item := range typed {
+			enabled, ok := item.(bool)
+			if !ok {
+				return nil, false, invalidBulkOpenAIEndpointCapabilities()
+			}
+			selected[capability] = enabled
+		}
+	case map[string]bool:
+		maps.Copy(selected, typed)
 	default:
 		return nil, false, invalidBulkOpenAIEndpointCapabilities()
 	}
 
-	selected := make(map[string]bool, 2)
-	for _, value := range values {
+	for value := range selected {
 		switch OpenAIEndpointCapability(value) {
-		case OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityEmbeddings:
-			selected[value] = true
+		case OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityEmbeddings, OpenAIEndpointCapabilitySeedance:
 		default:
 			return nil, false, invalidBulkOpenAIEndpointCapabilities()
 		}
@@ -105,19 +120,27 @@ func normalizeBulkOpenAIEndpointCapabilities(raw any) (any, bool, error) {
 	}
 
 	includeChat := selected[string(OpenAIEndpointCapabilityChatCompletions)]
-	if includeChat && selected[string(OpenAIEndpointCapabilityEmbeddings)] {
+	if includeChat && selected[string(OpenAIEndpointCapabilityEmbeddings)] && !selected[string(OpenAIEndpointCapabilitySeedance)] {
 		return nil, true, nil
 	}
-	if includeChat {
-		return []string{string(OpenAIEndpointCapabilityChatCompletions)}, true, nil
+	var capabilities []string
+	for _, capability := range []OpenAIEndpointCapability{OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityEmbeddings, OpenAIEndpointCapabilitySeedance} {
+		if selected[string(capability)] {
+			capabilities = append(capabilities, string(capability))
+		}
 	}
-	return []string{string(OpenAIEndpointCapabilityEmbeddings)}, false, nil
+	if len(capabilities) == 0 {
+		// The nonempty map explicitly disables these endpoints. An empty list
+		// or null would instead restore the default text and embeddings selection.
+		return selected, false, nil
+	}
+	return capabilities, includeChat, nil
 }
 
 func invalidBulkOpenAIEndpointCapabilities() error {
 	return infraerrors.BadRequest(
 		"OPENAI_ENDPOINT_CAPABILITIES_INVALID",
-		"openai_capabilities must contain chat_completions, embeddings, or both",
+		"openai_capabilities must be null or name chat_completions, embeddings, or seedance in a nonempty list or boolean map",
 	)
 }
 
@@ -175,6 +198,18 @@ func validateBulkOpenAISettingsTargets(
 		if settings.endpointCapabilities || settings.responsesMode {
 			if account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey {
 				return 0, invalidBulkOpenAITarget(accountID, "endpoint capabilities and Responses routing require an OpenAI API-key account")
+			}
+		}
+		if settings.endpointCapabilities || settings.alphaSearchMode {
+			updated := *account
+			if settings.endpointCapabilities {
+				updated.Credentials = map[string]any{OpenAIEndpointCapabilitiesCredentialKey: input.Credentials[OpenAIEndpointCapabilitiesCredentialKey]}
+			}
+			if settings.alphaSearchMode {
+				updated.Extra = map[string]any{OpenAIAlphaSearchModeExtraKey: input.Extra[OpenAIAlphaSearchModeExtraKey]}
+			}
+			if err := updated.ValidateOpenAIAPIKeyEndpointSelection(); err != nil {
+				return 0, invalidBulkOpenAITarget(accountID, infraerrors.FromError(err).Message)
 			}
 		}
 

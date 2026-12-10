@@ -1156,12 +1156,38 @@
                 class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500"
                 :data-testid="`bulk-edit-openai-endpoint-capability-${option.value}`"
                 :checked="openAIEndpointCapabilities.includes(option.value)"
-                @change="toggleOpenAIEndpointCapability(option.value, $event)"
+                @change="toggleOpenAIEndpointCapability(option.value)"
               />
               <span class="text-gray-700 dark:text-gray-200">{{ option.label }}</span>
             </label>
           </div>
         </div>
+      </div>
+
+      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between gap-4">
+          <div class="flex-1">
+            <label class="input-label mb-0" for="bulk-edit-openai-alpha-search-enabled">
+              {{ t('admin.openAIAlphaSearch.bulkApply') }}
+            </label>
+          </div>
+          <input
+            v-model="enableOpenAIAlphaSearchUpdate"
+            id="bulk-edit-openai-alpha-search-enabled"
+            type="checkbox"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <label class="flex items-center gap-2 text-sm" :class="!enableOpenAIAlphaSearchUpdate && 'opacity-50'">
+          <input
+            v-model="openAIAlphaSearchEnabled"
+            type="checkbox"
+            :disabled="!enableOpenAIAlphaSearchUpdate"
+            data-testid="bulk-edit-openai-endpoint-capability-alpha_search"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+          <span>{{ t('admin.openAIAlphaSearch.label') }}</span>
+        </label>
       </div>
 
       <!-- OpenAI API Key Responses route -->
@@ -1582,6 +1608,8 @@ import {
   getPresetMappingsByPlatform
 } from '@/composables/useModelWhitelist'
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
+import { OPENAI_ALPHA_SEARCH_MODE_EXTRA_KEY } from './openAIAlphaSearch'
+import { openAIEndpointCapabilitiesPayload } from './openAIEndpointCapabilities'
 import {
   buildHeaderOverridesObject,
   isHeaderOverrideCapable,
@@ -1760,6 +1788,8 @@ const enableOpenAIFlattenNamespaces = ref(false)
 const enableOpenAILongContextBilling = ref(false)
 const enableOpenAIImageSizeTiers = ref(false)
 const enableOpenAIEndpointCapabilities = ref(false)
+const enableOpenAIAlphaSearchUpdate = ref(false)
+const openAIAlphaSearchEnabled = ref(true)
 const enableOpenAIResponsesMode = ref(false)
 const enableOpenAIWSMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
@@ -1899,34 +1929,16 @@ const openAIResponsesModeApplicable = computed(
   () => !enableOpenAIEndpointCapabilities.value || openAITextGenerationCapabilityEnabled.value
 )
 
-const normalizeOpenAIEndpointCapabilities = (values: OpenAIEndpointCapability[]) => {
-  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings', 'seedance']
-  const selected = allowed.filter((value) => values.includes(value))
-  return selected.length > 0 ? selected : ['chat_completions', 'embeddings'] as OpenAIEndpointCapability[]
-}
-
-const toggleOpenAIEndpointCapability = (
-  capability: OpenAIEndpointCapability,
-  event?: Event
-) => {
-  if (openAIEndpointCapabilities.value.includes(capability)) {
-    if (openAIEndpointCapabilities.value.length <= 1) {
-      const input = event?.target as HTMLInputElement | null
-      if (input) input.checked = true
-      return
-    }
-    openAIEndpointCapabilities.value = openAIEndpointCapabilities.value.filter(
-      (value) => value !== capability
-    )
+const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability) => {
+  const capabilities = openAIEndpointCapabilities.value
+  if (capabilities.includes(capability)) {
+    openAIEndpointCapabilities.value = capabilities.filter((value) => value !== capability)
     if (!openAITextGenerationCapabilityEnabled.value) {
       openAIResponsesMode.value = 'auto'
     }
-    return
+  } else {
+    openAIEndpointCapabilities.value = [...capabilities, capability]
   }
-  openAIEndpointCapabilities.value = normalizeOpenAIEndpointCapabilities([
-    ...openAIEndpointCapabilities.value,
-    capability
-  ])
 }
 const openAIWSModeHintKey = computed(() =>
   resolveOpenAIWSModeHintKey(openaiOAuthResponsesWebSocketV2Mode.value)
@@ -2117,11 +2129,12 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   }
 
   if (applyOpenAIEndpointCapabilities) {
-    credentials.openai_capabilities =
-      openAIEndpointCapabilities.value.length === 2 && !openAIEndpointCapabilities.value.includes('seedance')
-        ? null
-        : [...openAIEndpointCapabilities.value]
+    credentials.openai_capabilities = openAIEndpointCapabilitiesPayload(openAIEndpointCapabilities.value)
     credentialsChanged = true
+  }
+
+  if (enableOpenAIAlphaSearchUpdate.value && allOpenAIAPIKey.value) {
+    ensureExtra()[OPENAI_ALPHA_SEARCH_MODE_EXTRA_KEY] = openAIAlphaSearchEnabled.value ? 'auto' : 'disabled'
   }
 
   if (
@@ -2332,6 +2345,7 @@ const handleSubmit = async () => {
     (enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
+    (enableOpenAIAlphaSearchUpdate.value && allOpenAIAPIKey.value) ||
     (enableOpenAIResponsesMode.value && allOpenAIAPIKey.value) ||
     enableModelRestriction.value ||
     enableCustomErrorCodes.value ||
@@ -2357,6 +2371,16 @@ const handleSubmit = async () => {
 
   if (!hasAnyFieldEnabled) {
     appStore.showError(t('admin.accounts.bulkEdit.noFieldsSelected'))
+    return
+  }
+
+  if (
+    allOpenAIAPIKey.value && enableOpenAIEndpointCapabilities.value &&
+    enableOpenAIAlphaSearchUpdate.value &&
+    !openAIAlphaSearchEnabled.value &&
+    openAIEndpointCapabilities.value.length === 0
+  ) {
+    appStore.showError(t('admin.openAIAlphaSearch.endpointRequired'))
     return
   }
 
@@ -2498,6 +2522,8 @@ watch(
       enableOpenAILongContextBilling.value = false
       enableOpenAIImageSizeTiers.value = false
       enableOpenAIEndpointCapabilities.value = false
+      enableOpenAIAlphaSearchUpdate.value = false
+      openAIAlphaSearchEnabled.value = true
       enableOpenAIResponsesMode.value = false
       enableOpenAIWSMode.value = false
       enableOpenAIAPIKeyWSMode.value = false
