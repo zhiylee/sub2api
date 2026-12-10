@@ -68,8 +68,8 @@ func TestOpenAIHTTPFirstOutputTimingControlsResponsesStream(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 		reader, writer := io.Pipe()
-		defer writer.Close()
-		defer reader.Close()
+		defer func() { _ = writer.Close() }()
+		defer func() { _ = reader.Close() }()
 		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: reader}
 		timing := openAIHTTPFirstOutputTiming{timeout: time.Second, retrySameAccount: true}
 		_, err := svc.handleStreamingResponseWithTiming(c.Request.Context(), resp, c, account, startTime, "gpt-5.5", "gpt-5.5", "", timing)

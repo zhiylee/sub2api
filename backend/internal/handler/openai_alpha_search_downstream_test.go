@@ -149,7 +149,7 @@ func TestAlphaSearchFailoverKeepsResponsesBinding(t *testing.T) {
 
 			assertOK(request("/v1/alpha/search", query, h.AlphaSearch))
 			assertOK(request("/v1/alpha/search", open, h.AlphaSearch))
-			require.Equal(t, []int64{1, 2, 2}, upstream.alphaSearchUpstream.calls)
+			require.Equal(t, []int64{1, 2, 2}, upstream.calls)
 			require.NotEmpty(t, cache.touched)
 			searchKey := "openai:alpha_search:1:" + service.DeriveSessionHashFromSeed("same-session")
 			require.Equal(t, []string{searchKey, searchKey}, cache.writes)
@@ -167,13 +167,13 @@ func TestAlphaSearchFailoverKeepsResponsesBinding(t *testing.T) {
 			require.Equal(t, http.StatusServiceUnavailable, unavailable.Code, unavailable.Body.String())
 			require.Contains(t, unavailable.Body.String(), "alpha_search_session_unavailable")
 			require.EqualValues(t, 2, cache.bindings[searchKey])
-			require.Equal(t, []int64{1, 2, 2}, upstream.alphaSearchUpstream.calls)
+			require.Equal(t, []int64{1, 2, 2}, upstream.calls)
 
 			delete(cache.bindings, searchKey)
 			missing := request("/v1/alpha/search", open, h.AlphaSearch)
 			require.Equal(t, http.StatusConflict, missing.Code, missing.Body.String())
 			require.Contains(t, missing.Body.String(), "alpha_search_reference_unavailable")
-			require.Equal(t, []int64{1, 2, 2}, upstream.alphaSearchUpstream.calls)
+			require.Equal(t, []int64{1, 2, 2}, upstream.calls)
 
 			delete(repo.accounts[1].Extra, service.OpenAIAlphaSearchModeExtraKey)
 			cache.competingAccountID = 1

@@ -40,7 +40,7 @@ type OpenAIAlphaSearchProbe struct {
 	Reason     string                        `json:"reason,omitempty"`
 }
 
-var ErrOpenAIAlphaSearchProbeStale = errors.New("Alpha Search probe configuration or observation changed")
+var ErrOpenAIAlphaSearchProbeStale = errors.New("alpha search probe configuration or observation changed")
 
 type OpenAIAlphaSearchProbeRepository interface {
 	UpdateOpenAIAlphaSearchProbe(context.Context, *Account, OpenAIAlphaSearchProbe) error
