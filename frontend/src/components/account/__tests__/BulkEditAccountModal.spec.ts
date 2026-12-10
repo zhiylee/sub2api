@@ -125,6 +125,26 @@ describe('BulkEditAccountModal', () => {
     expect(showError).toHaveBeenCalledWith('admin.accounts.bulkEdit.rateSyncConflict')
   })
 
+  it('overrides inherited custom error codes when applying a manual list in bulk', async () => {
+    const wrapper = mountModal()
+    await wrapper.get('#bulk-edit-custom-error-codes-enabled').setValue(true)
+    const codes = wrapper.get('#bulk-edit-custom-error-codes-body')
+    const code = codes.findAll('button').find((button) => button.text().startsWith('500 '))
+    expect(code).toBeDefined()
+    await code!.trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      credentials: {
+        custom_error_codes_enabled: true,
+        custom_error_codes: [500],
+        custom_error_codes_use_system_default: false
+      }
+    })
+    wrapper.unmount()
+  })
+
   it('antigravity 白名单包含 Gemini 图片模型且过滤掉普通 GPT 模型', async () => {
     const wrapper = mountModal()
     const selector = wrapper.findComponent(ModelWhitelistSelector)

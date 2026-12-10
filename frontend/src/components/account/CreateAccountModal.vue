@@ -1980,18 +1980,12 @@
               }}
             </p>
           </div>
-          <div v-if="poolModeEnabled" class="mt-3">
-            <label class="input-label">{{ t('admin.accounts.poolModeRetryStatusCodes') }}</label>
-            <input
-              v-model="poolModeRetryStatusCodesInput"
-              type="text"
-              class="input"
-              :placeholder="DEFAULT_POOL_MODE_RETRY_STATUS_CODES.join(', ')"
-            />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {{ t('admin.accounts.poolModeRetryStatusCodesHint', { default: DEFAULT_POOL_MODE_RETRY_STATUS_CODES.join(', ') }) }}
-            </p>
-          </div>
+          <PoolModeRetryStatusCodesField
+            v-if="poolModeEnabled"
+            id="create-pool-mode-retry-status-codes"
+            v-model="poolModeRetryStatusCodes.input"
+            v-model:disabled="poolModeRetryStatusCodes.disabled"
+          />
         </div>
 
         <!-- Gemini 显式缓存上游开关：仅自定义地址的 Gemini API Key 账号 -->
@@ -2047,6 +2041,8 @@
             </div>
             <button
               type="button"
+              :aria-label="t('admin.accounts.customErrorCodes')"
+              :aria-pressed="customErrorCodesEnabled"
               @click="customErrorCodesEnabled = !customErrorCodesEnabled"
               :class="[
                 'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
@@ -2062,7 +2058,19 @@
             </button>
           </div>
 
-          <div v-if="customErrorCodesEnabled" class="space-y-3">
+          <label v-if="customErrorCodesEnabled" class="mb-3 flex items-center gap-2 text-sm">
+            <input
+              id="create-custom-error-codes-use-system-default"
+              v-model="customErrorCodesUseSystemDefault"
+              type="checkbox"
+              class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600"
+            />
+            {{ t('admin.accounts.customErrorCodesUseSystemDefault') }}
+          </label>
+          <p v-if="customErrorCodesEnabled && customErrorCodesUseSystemDefault" class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.customErrorCodesUseSystemDefaultHint') }}
+          </p>
+          <div v-if="customErrorCodesEnabled && !customErrorCodesUseSystemDefault" class="space-y-3">
             <div class="rounded-lg bg-amber-50 p-3 dark:bg-amber-900/20">
               <p class="text-xs text-amber-700 dark:text-amber-400">
                 <Icon name="exclamationTriangle" size="sm" class="mr-1 inline" :stroke-width="2" />
@@ -2429,18 +2437,12 @@
               }}
             </p>
           </div>
-          <div v-if="poolModeEnabled" class="mt-3">
-            <label class="input-label">{{ t('admin.accounts.poolModeRetryStatusCodes') }}</label>
-            <input
-              v-model="poolModeRetryStatusCodesInput"
-              type="text"
-              class="input"
-              :placeholder="DEFAULT_POOL_MODE_RETRY_STATUS_CODES.join(', ')"
-            />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {{ t('admin.accounts.poolModeRetryStatusCodesHint', { default: DEFAULT_POOL_MODE_RETRY_STATUS_CODES.join(', ') }) }}
-            </p>
-          </div>
+          <PoolModeRetryStatusCodesField
+            v-if="poolModeEnabled"
+            id="create-pool-mode-retry-status-codes"
+            v-model="poolModeRetryStatusCodes.input"
+            v-model:disabled="poolModeRetryStatusCodes.disabled"
+          />
         </div>
       </div>
 
@@ -4362,6 +4364,8 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import PoolModeRetryStatusCodesField from '@/components/account/PoolModeRetryStatusCodesField.vue'
+import { applyCustomErrorCodes, applyPoolModeRetryStatusCodes } from '@/components/account/accountErrorPolicyCredentials'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
   applyOpenAIImageSizeTiersToExtra,
@@ -4917,30 +4921,13 @@ const allowedModels = ref<string[]>([])
 const upstreamModelsPreviewed = ref(false)
 const DEFAULT_POOL_MODE_RETRY_COUNT = 3
 const MAX_POOL_MODE_RETRY_COUNT = 10
-const DEFAULT_POOL_MODE_RETRY_STATUS_CODES = [401, 403, 429]
 const poolModeEnabled = ref(false)
 const explicitCacheUpstreamEnabled = ref(false)
 const explicitCacheUpstreamMaxTTL = ref<string | number>('')
 const poolModeRetryCount = ref(DEFAULT_POOL_MODE_RETRY_COUNT)
-const poolModeRetryStatusCodesInput = ref('')
-
-function parsePoolModeRetryStatusCodes(input: string): number[] {
-  if (!input || !input.trim()) return []
-  const seen = new Set<number>()
-  const out: number[] = []
-  for (const token of input.split(/[,\s]+/)) {
-    const trimmed = token.trim()
-    if (!trimmed) continue
-    const n = Number(trimmed)
-    if (!Number.isFinite(n) || !Number.isInteger(n)) continue
-    if (n < 100 || n > 599) continue
-    if (seen.has(n)) continue
-    seen.add(n)
-    out.push(n)
-  }
-  return out.sort((a, b) => a - b)
-}
+const poolModeRetryStatusCodes = ref({ input: '', disabled: false })
 const customErrorCodesEnabled = ref(false)
+const customErrorCodesUseSystemDefault = ref(false)
 const selectedErrorCodes = ref<number[]>([])
 const customErrorCodeInput = ref<number | null>(null)
 const headerOverrideEnabled = ref(false)
@@ -5934,10 +5921,11 @@ const resetForm = () => {
   })
   poolModeEnabled.value = false
   poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
-  poolModeRetryStatusCodesInput.value = ''
+  poolModeRetryStatusCodes.value = { input: '', disabled: false }
   explicitCacheUpstreamEnabled.value = false
   explicitCacheUpstreamMaxTTL.value = ''
   customErrorCodesEnabled.value = false
+  customErrorCodesUseSystemDefault.value = false
   selectedErrorCodes.value = []
   customErrorCodeInput.value = null
   headerOverrideEnabled.value = false
@@ -6312,10 +6300,7 @@ const handleSubmit = async () => {
     if (poolModeEnabled.value) {
       credentials.pool_mode = true
       credentials.pool_mode_retry_count = normalizePoolModeRetryCount(poolModeRetryCount.value)
-      const parsedRetryStatusCodes = parsePoolModeRetryStatusCodes(poolModeRetryStatusCodesInput.value)
-      if (parsedRetryStatusCodes.length > 0) {
-        credentials.pool_mode_retry_status_codes = parsedRetryStatusCodes
-      }
+      applyPoolModeRetryStatusCodes(credentials, poolModeRetryStatusCodes.value)
     }
 
     applyInterceptWarmup(credentials, interceptWarmupRequests.value, 'create')
@@ -6504,10 +6489,7 @@ const handleSubmit = async () => {
   if (poolModeEnabled.value) {
     credentials.pool_mode = true
     credentials.pool_mode_retry_count = normalizePoolModeRetryCount(poolModeRetryCount.value)
-    const parsedRetryStatusCodes = parsePoolModeRetryStatusCodes(poolModeRetryStatusCodesInput.value)
-    if (parsedRetryStatusCodes.length > 0) {
-      credentials.pool_mode_retry_status_codes = parsedRetryStatusCodes
-    }
+    applyPoolModeRetryStatusCodes(credentials, poolModeRetryStatusCodes.value)
   }
 
   applyExplicitCacheUpstreamCredentials(
@@ -6516,11 +6498,9 @@ const handleSubmit = async () => {
     explicitCacheUpstreamMaxTTL.value
   )
 
-  // Add custom error codes if enabled
-  if (customErrorCodesEnabled.value) {
-    credentials.custom_error_codes_enabled = true
-    credentials.custom_error_codes = [...selectedErrorCodes.value]
-  }
+  applyCustomErrorCodes(
+    credentials, customErrorCodesEnabled.value, customErrorCodesUseSystemDefault.value, selectedErrorCodes.value
+  )
 
   // Add header override if enabled for this API-key platform
   if (isHeaderOverrideCapable(form.platform, 'apikey')) {

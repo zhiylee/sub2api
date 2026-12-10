@@ -3302,7 +3302,8 @@ func asInt(v any) (int, bool) {
 
 func (s *GeminiMessagesCompatService) handleGeminiUpstreamError(ctx context.Context, account *Account, statusCode int, headers http.Header, body []byte) {
 	// 遵守自定义错误码策略：未命中则跳过所有限流处理
-	if !account.ShouldHandleErrorCode(statusCode) {
+	customErrorCodesEnabled, shouldHandleErrorCode := account.customErrorCodeDecision(statusCode)
+	if !shouldHandleErrorCode {
 		return
 	}
 	if s.rateLimitService != nil && (statusCode == 401 || statusCode == 403 || statusCode == 529) {
@@ -3314,7 +3315,7 @@ func (s *GeminiMessagesCompatService) handleGeminiUpstreamError(ctx context.Cont
 	}
 	// 池模式账号不写账号级限流：账号留在池内，由 failover / 同号重试消化 429。
 	// 自定义错误码优先级高于池模式，开启后仍按其命中结果标记。
-	if account.IsPoolMode() && !account.IsCustomErrorCodesEnabled() {
+	if account.IsPoolMode() && !customErrorCodesEnabled {
 		return
 	}
 	if account.IsGeminiThirdPartyAPIKey() {

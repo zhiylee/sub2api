@@ -85,6 +85,14 @@ const {
 
 const localeRef = vi.hoisted(() => ({ value: "zh-CN" }));
 
+vi.mock("@/api/admin/accountErrorPolicyDefaults", () => ({
+  getAccountErrorPolicyDefaults: vi.fn().mockResolvedValue({
+    pool_mode_retry_status_codes: [],
+    custom_error_codes: [],
+  }),
+  updateAccountErrorPolicyDefaults: vi.fn(),
+}));
+
 vi.mock("@/api", () => ({
   adminAPI: {
     settings: {

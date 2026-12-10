@@ -2172,6 +2172,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
 
   if (enableCustomErrorCodes.value) {
     credentials.custom_error_codes_enabled = true
+    credentials.custom_error_codes_use_system_default = false
     credentials.custom_error_codes = [...selectedErrorCodes.value]
     credentialsChanged = true
   }

@@ -338,6 +338,69 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each(['apikey', 'bedrock'])('preserves an explicit empty pool retry list for %s accounts', async (type) => {
+    const account = buildAccount()
+    account.type = type
+    if (type === 'bedrock') {
+      account.platform = 'anthropic'
+      account.credentials.auth_mode = 'apikey'
+      account.credentials.aws_region = 'us-east-1'
+    }
+    account.credentials.pool_mode = true
+    account.credentials.pool_mode_retry_status_codes = []
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const disabled = wrapper.get<HTMLInputElement>('#edit-pool-mode-retry-status-codes-disabled')
+
+    expect(disabled.element.checked).toBe(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].credentials.pool_mode_retry_status_codes).toEqual([])
+
+    await disabled.setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenCalledTimes(2)
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).not.toHaveProperty('pool_mode_retry_status_codes')
+    wrapper.unmount()
+  })
+
+  it('switches a manual empty custom error list to system inheritance and back', async () => {
+    const account = buildAccount()
+    account.credentials.custom_error_codes_enabled = true
+    account.credentials.custom_error_codes = []
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const inherit = wrapper.get<HTMLInputElement>('#edit-custom-error-codes-use-system-default')
+
+    expect(inherit.element.checked).toBe(false)
+    await inherit.setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).toMatchObject({
+      custom_error_codes_use_system_default: true
+    })
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).not.toHaveProperty('custom_error_codes_enabled')
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).not.toHaveProperty('custom_error_codes')
+
+    await wrapper.setProps({
+      account: { ...account, credentials: updateAccountMock.mock.lastCall?.[1].credentials }
+    })
+    expect(inherit.element.checked).toBe(true)
+    await inherit.setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenCalledTimes(2)
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).toMatchObject({
+      custom_error_codes_enabled: true,
+      custom_error_codes: []
+    })
+    expect(updateAccountMock.mock.lastCall?.[1].credentials).not.toHaveProperty('custom_error_codes_use_system_default')
+    wrapper.unmount()
+  })
+
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()
     account.notes = 'local notes'

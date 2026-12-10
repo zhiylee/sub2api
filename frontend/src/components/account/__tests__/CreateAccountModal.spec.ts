@@ -225,6 +225,26 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('lets a new API key account inherit custom error codes from the system', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('OpenAI account')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
+    await wrapper.get('button[aria-label="admin.accounts.customErrorCodes"]').trigger('click')
+    await wrapper.get('#create-custom-error-codes-use-system-default').setValue(true)
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    const credentials = createAccountMock.mock.lastCall?.[0].credentials
+    expect(credentials).toMatchObject({
+      custom_error_codes_use_system_default: true,
+    })
+    expect(credentials).not.toHaveProperty('custom_error_codes_enabled')
+    expect(credentials).not.toHaveProperty('custom_error_codes')
+    wrapper.unmount()
+  })
+
   it('defaults Alpha Search on for new OpenAI API Key accounts and saves opt-out', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')
