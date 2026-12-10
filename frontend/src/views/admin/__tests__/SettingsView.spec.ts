@@ -20,6 +20,8 @@ const {
   getPanelRateLimitSettings,
   updatePanelRateLimitSettings,
   getStreamTimeoutSettings,
+  getOpenAIFirstOutputTimeoutSettings,
+  updateOpenAIFirstOutputTimeoutSettings,
   getRectifierSettings,
   getBetaPolicySettings,
   getUpstreamBillingProbeSettings,
@@ -54,6 +56,8 @@ const {
   }),
   updatePanelRateLimitSettings: vi.fn().mockImplementation(async (payload) => payload),
   getStreamTimeoutSettings: vi.fn(),
+  getOpenAIFirstOutputTimeoutSettings: vi.fn(),
+  updateOpenAIFirstOutputTimeoutSettings: vi.fn(),
   getRectifierSettings: vi.fn(),
   getBetaPolicySettings: vi.fn(),
   getUpstreamBillingProbeSettings: vi.fn().mockResolvedValue({
@@ -95,6 +99,8 @@ vi.mock("@/api", () => ({
       getPanelRateLimitSettings,
       updatePanelRateLimitSettings,
       getStreamTimeoutSettings,
+      getOpenAIFirstOutputTimeoutSettings,
+      updateOpenAIFirstOutputTimeoutSettings,
       getRectifierSettings,
       getBetaPolicySettings,
       getRegistrationEmailBlacklist: vi.fn().mockResolvedValue({ emails: [], max: 20000 }),
@@ -599,6 +605,14 @@ async function openGatewayTab(wrapper: ReturnType<typeof mountView>) {
   await flushPromises();
 }
 
+const openAIFirstOutputTimeoutDefaults = {
+  timeout_seconds: null,
+  high_effort_timeout_seconds: null,
+  retry_same_account_once: false,
+  inherited_timeout_seconds: 90,
+  inherited_high_effort_timeout_seconds: 240,
+};
+
 async function openUsersTab(wrapper: ReturnType<typeof mountView>) {
   const usersTabButton = wrapper
     .findAll("button")
@@ -642,6 +656,8 @@ describe("admin SettingsView payment visible method controls", () => {
     getRateLimit429CooldownSettings.mockReset();
     updateRateLimit429CooldownSettings.mockReset();
     getStreamTimeoutSettings.mockReset();
+    getOpenAIFirstOutputTimeoutSettings.mockReset();
+    updateOpenAIFirstOutputTimeoutSettings.mockReset();
     getRectifierSettings.mockReset();
     getBetaPolicySettings.mockReset();
     getUpstreamBillingProbeSettings.mockReset();
@@ -693,6 +709,11 @@ describe("admin SettingsView payment visible method controls", () => {
       threshold_count: 3,
       threshold_window_minutes: 10,
     });
+    getOpenAIFirstOutputTimeoutSettings.mockResolvedValue(openAIFirstOutputTimeoutDefaults);
+    updateOpenAIFirstOutputTimeoutSettings.mockImplementation(async (payload) => ({
+      ...openAIFirstOutputTimeoutDefaults,
+      ...payload,
+    }));
     getRectifierSettings.mockResolvedValue({
       enabled: true,
       thinking_signature_enabled: true,
@@ -1507,6 +1528,55 @@ describe("admin SettingsView payment visible method controls", () => {
 
     const payload = updateSettings.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     expect(payload.openai_ttft_mode).toBe("semantic");
+  });
+
+  it("saves OpenAI first-output overrides separately and distinguishes blank from zero", async () => {
+    getOpenAIFirstOutputTimeoutSettings.mockResolvedValueOnce({
+      ...openAIFirstOutputTimeoutDefaults,
+      timeout_seconds: 120,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const card = wrapper.get('[aria-labelledby="openai-first-output-title"]');
+    const timeout = card.get<HTMLInputElement>('#openai-first-output-timeout');
+    const highEffort = card.get<HTMLInputElement>('#openai-high-effort-first-output-timeout');
+    expect(timeout.element.value).toBe("120");
+    expect(highEffort.element.value).toBe("");
+
+    await timeout.setValue("");
+    await highEffort.setValue("0");
+    await card.get('#openai-first-output-retry').setValue(true);
+    await card.get('button.btn-primary').trigger("click");
+    await flushPromises();
+
+    expect(updateOpenAIFirstOutputTimeoutSettings).toHaveBeenCalledWith({
+      timeout_seconds: null,
+      high_effort_timeout_seconds: 0,
+      retry_same_account_once: true,
+    });
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(timeout.element.value).toBe("");
+    expect(highEffort.element.value).toBe("0");
+  });
+
+  it("prevents invalid first-output values from submitting", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const card = wrapper.get('[aria-labelledby="openai-first-output-title"]');
+    const timeout = card.get('#openai-first-output-timeout');
+    const highEffort = card.get('#openai-high-effort-first-output-timeout');
+    await timeout.setValue("29");
+    await highEffort.setValue("1801");
+    expect(timeout.attributes("aria-invalid")).toBe("true");
+    expect(highEffort.attributes("aria-invalid")).toBe("true");
+    expect(card.get('button.btn-primary').attributes("disabled")).toBeDefined();
+    await timeout.trigger("keydown.enter");
+    expect(updateOpenAIFirstOutputTimeoutSettings).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
   });
 
   it("loads fail-safe-off Ollama Cloud usage refresh settings and saves an explicit opt-in", async () => {
