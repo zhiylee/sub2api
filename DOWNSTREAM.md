@@ -44,6 +44,7 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.28..release/
 | UPD-002 | 独立展示官方发布与新版提示 | 保留官方版本查询、独立缓存和前端提示 | `c7dd8e512` |
 | MON-001 | 渠道监控缓存命中率仅使用客户流量 | 系统账号继续计入渠道请求量，缓存指标按用户排除 | `1e603f977` |
 | USAGE-001 | 管理后台用量按用户、全部、系统查看 | 范围应用到明细、图表、筛选和导出，兼容官方 Excel 数值费用列 | `d29b5cbcb` |
+| USAGE-002 | 管理员和用户用量统计默认选中「今日」 | 首次打开和重置按浏览器本地日期查询。官方覆盖相同行为后退役 | 本地二开 `frontend/src/utils/usageDateRange.ts` |
 | BUILD-001 | Go 1.27.4 工具链 | 自 `v0.2.23` 起由官方覆盖 | `1786061f7` |
 | TIMEOUT-001 | OpenAI HTTP Responses 首输出策略 | 迁移系统设置、媒体计时和原账号的超时重试 | `openai_http_first_output_policy.go`、`openai_http_responses_retry_selection.go` |
 
