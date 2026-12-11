@@ -28,6 +28,7 @@ const { list, exportList, getStats, getSnapshotV2, getById, getModelStats, listE
 })
 
 const messages: Record<string, string> = {
+  'dates.today': 'Today',
   'admin.dashboard.timeRange': 'Time Range',
   'admin.dashboard.day': 'Day',
   'admin.dashboard.hour': 'Hour',
@@ -42,13 +43,6 @@ const messages: Record<string, string> = {
 	'usage.upstreamModelMismatch': 'Upstream model mismatch',
 	'common.yes': 'Yes',
 	'common.no': 'No',
-}
-
-const formatLocalDate = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
 }
 
 vi.mock('@/api/admin', () => ({
@@ -98,16 +92,13 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
-vi.mock('@/utils/format', () => ({
-  formatReasoningEffort: (value: string | null | undefined) => value ?? '-',
-}))
-
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return {
     ...actual,
     useI18n: () => ({
       t: (key: string) => messages[key] ?? key,
+      locale: ref('en'),
     }),
   }
 })
@@ -213,6 +204,28 @@ describe('admin UsageView route filters', () => {
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ user_id: 42 }), expect.anything())
     expect(wrapper.find('[aria-pressed="true"][data-testid="usage-detail-tab"]').text()).toBe('usage.tabs.usageAll')
     expect(wrapper.find('[data-test="user-filter-label"]').text()).toBe('route-user@test.com')
+  })
+
+  it('uses explicit route dates until filters are reset', async () => {
+    vi.setSystemTime(new Date(2026, 2, 8, 0, 30))
+    const range = { start_date: '2026-03-01', end_date: '2026-03-07' }
+    Object.assign(routeQuery, range)
+
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+
+    const requests = [list, getStats, getModelStats, getSnapshotV2]
+    for (const request of requests) {
+      expect(request.mock.calls[0]?.[0]).toMatchObject(range)
+    }
+    wrapper.getComponent(UsageFiltersStub).vm.$emit('reset')
+    await flushPromises()
+
+    for (const request of requests) {
+      expect(request.mock.lastCall?.[0]).toMatchObject({ start_date: '2026-03-08', end_date: '2026-03-08' })
+    }
+    wrapper.unmount()
   })
 
   it('applies the selected usage scope to all usage requests', async () => {
@@ -443,6 +456,7 @@ describe('admin UsageView distribution metric toggles', () => {
   })
 
   it('keeps model and group metric toggles independent without refetching chart data', async () => {
+    vi.setSystemTime(new Date(2026, 2, 8, 0, 30))
     const wrapper = mount(UsageView, {
       global: {
         stubs: {
@@ -455,7 +469,6 @@ describe('admin UsageView distribution metric toggles', () => {
           UserBalanceHistoryModal: true,
           Pagination: true,
           Select: true,
-          DateRangePicker: true,
           Icon: true,
           TokenUsageTrend: true,
           ModelDistributionChart: ModelDistributionChartStub,
@@ -469,13 +482,12 @@ describe('admin UsageView distribution metric toggles', () => {
     await flushPromises()
 
     expect(getSnapshotV2).toHaveBeenCalledTimes(1)
-    const now = new Date()
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-    expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
-      start_date: formatLocalDate(yesterday),
-      end_date: formatLocalDate(now),
-      granularity: 'hour'
-    }))
+    for (const request of [list, getStats, getModelStats, getSnapshotV2]) {
+      expect(request.mock.calls[0]?.[0]).toMatchObject({ start_date: '2026-03-08', end_date: '2026-03-08' })
+    }
+    expect(getSnapshotV2.mock.calls[0]?.[0].granularity).toBe('hour')
+    await wrapper.get('.date-picker-trigger').trigger('click')
+    expect(wrapper.get('.date-picker-preset-active').text()).toBe('Today')
 
     const modelChart = wrapper.find('[data-test="model-chart"]')
     const groupChart = wrapper.find('[data-test="group-chart"]')
@@ -496,6 +508,7 @@ describe('admin UsageView distribution metric toggles', () => {
     expect(modelChart.find('.metric').text()).toBe('actual_cost')
     expect(groupChart.find('.metric').text()).toBe('actual_cost')
     expect(getSnapshotV2).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
   })
 })
 
