@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -1278,6 +1279,7 @@ func (h *AccountHandler) Delete(c *gin.Context) {
 
 // TestAccountRequest represents the request body for testing an account
 type TestAccountRequest struct {
+	service.OpenAIPromptCacheProbeOptions
 	ModelID string `json:"model_id"`
 	Prompt  string `json:"prompt"`
 	Mode    string `json:"mode"`
@@ -1312,7 +1314,14 @@ func (h *AccountHandler) Test(c *gin.Context) {
 
 	var req TestAccountRequest
 	// Allow empty body, model_id is optional
-	_ = c.ShouldBindJSON(&req)
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		response.BadRequest(c, "Invalid account test request")
+		return
+	}
+	if req.Mode == service.AccountTestModePromptCache {
+		h.accountTestService.TestOpenAIPromptCache(c, accountID, req.ModelID, req.OpenAIPromptCacheProbeOptions)
+		return
+	}
 	if req.Mode == service.AccountTestModeAlphaSearch {
 		h.accountTestService.TestOpenAIAlphaSearch(c, accountID, req.ModelID)
 		return

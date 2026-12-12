@@ -100,6 +100,16 @@ function findModelRow(wrapper: ReturnType<typeof mountSelector>, modelId: string
 }
 
 describe('ModelWhitelistSelector', () => {
+  it('同步缓存候选模型时不改变已选模型', async () => {
+    syncUpstreamModels.mockResolvedValue({ models: ['gpt-new-model'] })
+    const wrapper = mountSelector({ candidatesOnly: true, accountId: 42, modelValue: ['gpt-6.3-astra'] })
+    await syncButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    await findModelRow(wrapper, 'gpt-new-model').get('[data-testid="select-model"]').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[['gpt-6.3-astra', 'gpt-new-model']]])
+  })
+
   beforeEach(() => {
     copyToClipboard.mockClear()
     showError.mockReset()

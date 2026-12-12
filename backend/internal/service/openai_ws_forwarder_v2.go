@@ -34,6 +34,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	attempt int,
 	lastFailureReason string,
 	agentTaskRecoveryTried *bool,
+	hadPreviousResponseID bool,
 ) (*OpenAIForwardResult, error) {
 	if s == nil || account == nil {
 		return nil, wrapOpenAIWSFallback("invalid_state", errors.New("service or account is nil"))
@@ -328,6 +329,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		}
 	}
 
+	cacheOriginal := prepareOpenAIHTTPWSPromptCache(c, account, mappedModel, payload, hadPreviousResponseID && previousResponseID == "")
 	if err := s.performOpenAIWSGeneratePrewarm(
 		ctx,
 		lease,
@@ -612,6 +614,7 @@ readLoop:
 			message = normalized
 		}
 
+		message = restoreOpenAIPromptCacheEvent(message, cacheOriginal)
 		eventType, eventResponseID, responseField := parseOpenAIWSEventEnvelope(message)
 		if eventType == "" {
 			continue

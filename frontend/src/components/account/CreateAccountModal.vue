@@ -3856,6 +3856,12 @@
         >
           {{ t('admin.accounts.openai.responsesModeTextDisabledHint') }}
         </p>
+        <OpenAIPromptCacheSettings
+          v-if="openAITextGenerationCapabilityEnabled && openAIResponsesMode !== 'force_chat_completions'"
+          v-model="openAIPromptCacheModels"
+          :candidates="[...allowedModels, ...modelMappings.map(m => m.to.trim())]"
+          :sync-credentials="syncPreviewCredentials"
+        />
         <div>
           <label class="input-label mb-2 block">{{ t('admin.accounts.openai.endpointCapabilities') }}</label>
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -4407,6 +4413,8 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import { applyOpenAIAlphaSearchSetting } from './openAIAlphaSearch'
+import OpenAIPromptCacheSettings from './OpenAIPromptCacheSettings.vue'
+import { applyPromptCacheModels } from './openAIPromptCache'
 import { applyOpenAIEndpointCapabilities } from './openAIEndpointCapabilities'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
@@ -5040,6 +5048,7 @@ const openAILongContextBillingTouched = ref(false)
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 const openAIAlphaSearchEnabled = ref(true)
+const openAIPromptCacheModels = ref<string[]>([])
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
@@ -5531,6 +5540,7 @@ watch(
       openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIAlphaSearchEnabled.value = true
+      openAIPromptCacheModels.value = []
       openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       codexCLIOnlyEnabled.value = false
@@ -6008,6 +6018,7 @@ const resetForm = () => {
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
   openAIAlphaSearchEnabled.value = true
+  openAIPromptCacheModels.value = []
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
@@ -6079,6 +6090,9 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   const extra: Record<string, unknown> = { ...(base || {}) }
   if (accountCategory.value === 'apikey') {
     applyOpenAIAlphaSearchSetting(extra, openAIAlphaSearchEnabled.value)
+    if (openAITextGenerationCapabilityEnabled.value && openAIResponsesMode.value !== 'force_chat_completions') {
+      applyPromptCacheModels(extra, openAIPromptCacheModels.value)
+    }
   }
   if (accountCategory.value === 'oauth-based') {
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value

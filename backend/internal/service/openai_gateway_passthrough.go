@@ -375,8 +375,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		}
 		SetOpsUpstreamModel(c, actualModel)
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
-		syncOpenAIResponsesInstructionsEcho(c, body)
-		upstreamReq, buildErr := s.buildUpstreamRequestOpenAIPassthrough(upstreamCtx, c, account, body, token)
+		outbound, _ := openAIPromptCacheHTTPBody(c, account, actualModel, body, isOpenAIResponsesCompactPath(c))
+		syncOpenAIResponsesInstructionsEcho(c, outbound)
+		upstreamReq, buildErr := s.buildUpstreamRequestOpenAIPassthrough(upstreamCtx, c, account, outbound, token)
 		releaseUpstreamCtx()
 		if buildErr != nil {
 			return nil, buildErr
