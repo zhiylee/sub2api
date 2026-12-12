@@ -12,20 +12,20 @@
 
 ## 当前基线
 
-- 官方正式版为 `v0.2.28`，提交为 `aa5d53fe81509314f371d53e3b3aa6495ac88b00`。 [官方 Release](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.28)
-- 集成分支为本地 `release/0.2.28`，当前 `VERSION` 为 `0.2.28`，待发版时再提交 Zy 修订号。
-- 二开来源为 `release/0.2.26` 的 `237bdbd01`（`v0.2.26-zy.1`）。
+- 官方正式版为 `v0.2.29`，提交为 `b0d97176144fddc6e860a011bb43e10397650165`。 [官方 Release](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.29)
+- 集成分支为 `release/0.2.29`，二开版本为 `0.2.29-zy.1`，发布 tag 为 `v0.2.29-zy.1`。
+- 二开来源为 `release/0.2.28` 的 `70484ffdc`，包含 `v0.2.28-zy.2` 之后的 Linux 发布配置。
 
 ## 提交组织
 
 按依赖顺序迁移出站档位计费、账号档位、Codex 上下文、自有发布与升级、逐模型倍率、优惠明细、监控缓存指标和系统用量。
-Go 1.27.4 由官方模块、Docker、CI 和发布流程提供。
+保留账号级 Alpha Search 和系统级 HTTP Responses 首输出策略、上游错误策略。Go 1.27.5 由官方模块、Docker、CI 和发布流程提供。
 
 用 `Downstream-Patch` 标识和下表的来源哈希定位功能提交。
 
 ```sh
-git log --reverse --format='%h %s' v0.2.28..release/0.2.28
-git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.28..release/0.2.28
+git log --reverse --format='%h %s' v0.2.29..release/0.2.29
+git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.29..release/0.2.29
 ```
 
 后续同步仍按功能判断官方覆盖情况；未发布的本地修正并入对应功能，已发布历史保留后续修复记录。
@@ -34,19 +34,22 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.28..release/
 
 | 编号 | 功能 | 处理 | 迁移单元与来源 |
 | --- | --- | --- | --- |
-| BILL-001 | OpenAI 按最终出站 `service_tier` 计费 | 保留。响应档位作为诊断信息 | `0fbb6a464` |
-| BILL-002 | 分组逐模型 Token 倍率 | 保留已有配置和倍率优先级，接入组合分组候选平台的余额预留与 WS 逐轮定价 | `984e63dd2` |
-| FAST-001 | 账号级强制与免费 Fast / Ultra Fast | 保留档位优先级、优惠明细和 `253_usage_log_actual_cost_before_discount.sql` | `2027bd037`、`c259de0ec`、`709254de5`、`04cacc44d` |
-| CTX-001 | Codex Desktop Page、浏览器上下文和 HTTP 桥接 | 共用官方上下文解析，在 WS 转 HTTP 每轮重放时接入 | `b8f869f25` |
-| CI-001 | 固定版本 hotfix 镜像及产物版本验证 | 保留上下文、Fast 与缓存计费回归 | `9272755f2`、`d028ca50d` |
-| TEST-001 | Fast、Ultra Fast 与缓存写入回归 | 随 FAST-001 迁移，覆盖账号档位优先级、GPT-6.2 套餐资格和 30m / 12h 用量 | `2027bd037`、`c259de0ec`、`04cacc44d` |
-| UPD-001 | 自有在线升级、远程回退与 zy 修订排序 | 保留正式 zy 发行规则、独立缓存与安装适配，沿用官方发版前版本校验 | `c7dd8e512` |
-| UPD-002 | 独立展示官方发布与新版提示 | 保留官方版本查询、独立缓存和前端提示 | `c7dd8e512` |
-| MON-001 | 渠道监控缓存命中率仅使用客户流量 | 系统账号继续计入渠道请求量，缓存指标按用户排除 | `1e603f977` |
-| USAGE-001 | 管理后台用量按用户、全部、系统查看 | 范围应用到明细、图表、筛选和导出，兼容官方 Excel 数值费用列 | `d29b5cbcb` |
-| USAGE-002 | 管理员和用户用量统计默认选中「今日」 | 首次打开和重置按浏览器本地日期查询。官方覆盖相同行为后退役 | 本地二开 `frontend/src/utils/usageDateRange.ts` |
+| BILL-001 | OpenAI 按最终出站 `service_tier` 计费 | 保留。响应档位仅用于诊断，官方自定义中转开关只保留配置兼容性 | `b05be22c4` |
+| BILL-002 | 分组逐模型 Token 倍率 | 保留倍率优先级、组合分组余额预留、WS 逐轮及故障转移重放定价 | `82f6c9bea`、`f440e5e71` |
+| FAST-001 | 账号级强制与免费 Fast / Ultra Fast | 保留档位优先级、优惠明细和 `253_usage_log_actual_cost_before_discount.sql` | `a62901bf1`、`cc124fcb8`、`60c5706fa`、`ee385c7da` |
+| CTX-001 | Codex Desktop Page、浏览器上下文和 HTTP 桥接 | 共用官方上下文解析，在 WS 转 HTTP 每轮重放时接入 | `4f1a5c9e4` |
+| CI-001 | 固定版本 hotfix 镜像及产物版本验证 | 保留回归与 lint 修复，正式发布仅构建 Linux amd64 和 arm64 | `9dff8dd78`、`d04bf827d`、`70484ffdc` |
+| TEST-001 | Fast、Ultra Fast 与缓存写入回归 | 随 FAST-001 迁移，覆盖账号档位优先级、GPT-6.2 套餐资格和 30m / 12h 用量 | 同 FAST-001 |
+| UPD-001 | 自有在线升级、远程回退与 zy 修订排序 | 保留正式 zy 发行规则、独立缓存与安装适配，沿用官方发版前版本校验 | `d123c2453` |
+| UPD-002 | 独立展示官方发布与新版提示 | 保留官方版本查询、独立缓存和前端提示 | `d123c2453` |
+| MON-001 | 渠道监控缓存命中率仅使用客户流量 | 系统账号继续计入渠道请求量，缓存指标按用户排除 | `6e9d6fd4d` |
+| USAGE-001 | 管理后台用量按用户、全部、系统查看 | 范围应用到明细、图表、筛选和导出，兼容官方 Excel 数值费用列 | `f490cdc40` |
+| USAGE-002 | 管理员和用户用量统计默认选中「今日」 | 首次打开和重置按浏览器本地日期查询。官方覆盖相同行为后退役 | `932631f63` |
 | BUILD-001 | Go 1.27.4 工具链 | 自 `v0.2.23` 起由官方覆盖 | `1786061f7` |
-| TIMEOUT-001 | OpenAI HTTP Responses 首输出策略 | 迁移系统设置、媒体计时和原账号的超时重试 | `openai_http_first_output_policy.go`、`openai_http_responses_retry_selection.go` |
+| TIMEOUT-001 | OpenAI HTTP Responses 首输出策略 | 保留系统设置、媒体计时和原账号的超时重试 | `a79a713c2` |
+| SEARCH-001 | OpenAI API Key 账号 Alpha Search | 保留单独和批量设置，凭据或代理变更时清理探测结果 | `b573ea3f1` |
+| ERROR-001 | 上游错误策略默认值 | 保留池模式重试状态码和 API Key 自定义错误码的系统默认值与账号覆盖 | `97673acea` |
+| GPT63-001 | GPT-6.3 Astra | 自 `v0.2.29` 起使用官方实现，提前引入的补丁全部退役 | `94dcd4c17`、`9e567850d`、`ba7d785b3` |
 
 HTTP Responses 与 WS 转 HTTP 每轮重放共用 `backend/internal/pkg/codexcontext` 中的官方预筛选和归一化。
 官方支持的 Page、`agent.browser_tabs` 和其他 `agent.*` 上下文沿用各自的文本校验和格式。
@@ -129,4 +132,4 @@ bash deploy/tests/install-github-token-test.sh
 
 在线升级前端回归已接入 `make test-frontend-critical`，发布和安装脚本回归已接入 CI。
 
-上次正式发布见 [v0.2.26-zy.1 发布说明](deploy/releases/v0.2.26-zy.1.md)。
+本次升级信息见 [v0.2.29-zy.1 发布说明](deploy/releases/v0.2.29-zy.1.md)。
