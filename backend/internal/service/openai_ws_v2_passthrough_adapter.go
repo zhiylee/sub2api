@@ -758,8 +758,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if capturedSessionModel != "" && capturedSessionModel != strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String()) {
 		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, capturedSessionModel)
 	}
-	if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(firstClientMessage, capturedSessionModel, hooks); policyErr != nil {
-		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
+	if next, normalizeErr := normalizeOpenAIWSGPT63ResponseCreate(firstClientMessage, capturedSessionModel, hooks); normalizeErr != nil {
+		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, normalizeErr.Error(), normalizeErr)
 	} else {
 		firstClientMessage = next
 	}
@@ -1124,8 +1124,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				payload = s.ReplaceModelInBody(payload, model)
 			}
 			if isResponseCreate {
-				if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(payload, model, hooks); policyErr != nil {
-					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
+				if next, normalizeErr := normalizeOpenAIWSGPT63ResponseCreate(payload, model, hooks); normalizeErr != nil {
+					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, normalizeErr.Error(), normalizeErr)
 				} else {
 					payload = next
 				}

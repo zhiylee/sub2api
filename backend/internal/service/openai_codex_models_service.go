@@ -2354,9 +2354,14 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 			synced, _ := account.GetUpstreamModelMetadata(capabilityModel)
 			modalities = synced.InputModalities
 		}
+		modalities = normalizeCodexInputModalities(modalities)
+		metadata := UpstreamModelMetadata{CodexToolCapabilities: capabilities}
+		if openai.GPT63ModelID(capabilityModel) != "" {
+			metadata.InputModalities = modalities
+		}
 		modelMetadata[id] = codexModelMetadataOverride{
-			UpstreamModelMetadata: UpstreamModelMetadata{CodexToolCapabilities: capabilities},
-			audioInput:            accountCodexModelSupportsAudioInput(account, capabilityModel, normalizeCodexInputModalities(modalities)),
+			UpstreamModelMetadata: metadata,
+			audioInput:            accountCodexModelSupportsAudioInput(account, capabilityModel, modalities),
 		}
 	}
 	if len(modelIDs) == 0 {
@@ -2480,7 +2485,10 @@ func applySyncedAPIKeyCodexModelMetadata(body []byte, account *Account, overwrit
 		if metadata.Reasoning != nil {
 			fields = append(fields, "default_reasoning_level", "supported_reasoning_levels")
 		}
-		if len(normalizeCodexInputModalities(metadata.InputModalities)) > 0 {
+		// GPT-6.3 list conversion already chose live modalities before falling
+		// back to the synced snapshot and applied the upstream protocol's audio support.
+		if (!overwriteLocalDefaults || openai.GPT63ModelID(lookupModel) == "") &&
+			len(normalizeCodexInputModalities(metadata.InputModalities)) > 0 {
 			fields = append(fields, "input_modalities")
 		}
 		if metadata.ContextWindow > 0 {

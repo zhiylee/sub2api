@@ -63,6 +63,18 @@ func newOpenAIWSDownstreamWriteContext(controlCtx context.Context, hooks *OpenAI
 	return context.WithTimeout(writeParent, timeout)
 }
 
+func normalizeOpenAIWSGPT63ResponseCreate(payload []byte, model string, hooks *OpenAIWSIngressHooks) ([]byte, error) {
+	if openai.GPT63ModelID(model) == "" {
+		return payload, nil
+	}
+	capped, err := enforceOpenAIWSGPT63PersistentCeiling(payload, model, hooks)
+	if err != nil {
+		return payload, err
+	}
+	normalized, _, err := normalizeGPT6ResponsesSampling(capped, model)
+	return normalized, err
+}
+
 func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	ctx context.Context,
 	c *gin.Context,
@@ -428,8 +440,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 			normalized = next
 		}
-		if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(normalized, upstreamModel, hooks); policyErr != nil {
-			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
+		if next, normalizeErr := normalizeOpenAIWSGPT63ResponseCreate(normalized, upstreamModel, hooks); normalizeErr != nil {
+			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, normalizeErr.Error(), normalizeErr)
 		} else {
 			normalized = next
 		}

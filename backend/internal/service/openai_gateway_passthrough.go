@@ -20,6 +20,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -258,6 +259,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	policyModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	if policyModel == "" {
 		policyModel = reqModel
+	}
+	if account.IsOpenAIApiKey() && openai.GPT63ModelID(policyModel) != "" {
+		body, _, err = normalizeGPT6ResponsesSampling(body, policyModel)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if cappedBody, changed, ceilingErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, policyModel, body); ceilingErr != nil {
 		if IsReasoningEffortPolicyDenied(ceilingErr) {

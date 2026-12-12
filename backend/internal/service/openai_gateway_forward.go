@@ -779,6 +779,17 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			requestView = newOpenAIRequestView(body)
 		}
 	}
+	if account.IsOpenAIApiKey() && openai.GPT63ModelID(upstreamModel) != "" {
+		normalizedBody, changed, normalizeErr := normalizeGPT6ResponsesSampling(body, upstreamModel)
+		if normalizeErr != nil {
+			return nil, normalizeErr
+		}
+		if changed {
+			body = normalizedBody
+			requestView = newOpenAIRequestView(body)
+			reqBody = nil
+		}
+	}
 	if cappedBody, changed, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, upstreamModel, body); policyErr != nil {
 		if IsReasoningEffortPolicyDenied(policyErr) {
 			writeOpenAIReasoningEffortPolicyDeniedResponse(c, policyErr)

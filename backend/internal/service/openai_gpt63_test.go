@@ -18,6 +18,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -294,6 +295,48 @@ func TestGPT63ResponsesToChatDropsSamplingAfterMapping(t *testing.T) {
 	require.Equal(t, "max", outbound["reasoning_effort"])
 	require.NotContains(t, outbound, "temperature")
 	require.NotContains(t, outbound, "top_p")
+}
+
+func TestGPT63APIKeyForwardingDropsUnsupportedSampling(t *testing.T) {
+	const upstreamModel = "gpt-6.3-astra-2026-12-11"
+	const sampling = `"temperature":0.3,"top_p":0.8,"logprobs":true,"top_logprobs":3`
+	for _, tc := range []struct {
+		name        string
+		path        string
+		body        string
+		passthrough bool
+	}{
+		{"Responses", "/v1/responses", `{"model":"public","input":"hi","reasoning":{"effort":"high"},"include":["message.output_text.logprobs","reasoning.encrypted_content"],` + sampling + `}`, false},
+		{"Responses passthrough", "/v1/responses", `{"model":"` + upstreamModel + `","input":"hi","reasoning":{"effort":"high"},` + sampling + `}`, true},
+		{"Chat Completions passthrough", "/v1/chat/completions", `{"model":"public","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"high",` + sampling + `}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := passthroughArgsFallbackAccount()
+			account.Credentials["model_mapping"] = map[string]any{"public": upstreamModel}
+			account.Extra = map[string]any{"openai_passthrough": tc.passthrough}
+			body := []byte(tc.body)
+			c := adaptiveProtocolTestContext(tc.path, body)
+			captured := &httpUpstreamRecorder{err: errors.New("capture outbound request")}
+			svc := &OpenAIGatewayService{cfg: passthroughArgsTestConfig(), httpUpstream: captured}
+			var err error
+			if tc.path == "/v1/chat/completions" {
+				account.Extra[openai_compat.ExtraKeyResponsesSupported] = false
+				_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
+			} else {
+				_, err = svc.Forward(context.Background(), c, account, body)
+			}
+			require.Error(t, err)
+			var outbound map[string]any
+			require.NoError(t, json.Unmarshal(captured.lastBody, &outbound))
+			require.Equal(t, upstreamModel, outbound["model"])
+			for _, key := range []string{"temperature", "top_p", "logprobs", "top_logprobs"} {
+				require.NotContains(t, outbound, key)
+			}
+			if tc.name == "Responses" {
+				require.Equal(t, []any{"reasoning.encrypted_content"}, outbound["include"])
+			}
+		})
+	}
 }
 
 func TestGPT63ChatFallbackRejectsToolCalls(t *testing.T) {

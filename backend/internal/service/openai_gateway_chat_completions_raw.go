@@ -113,6 +113,13 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	if normalizedBody, normalized := NormalizeGLMOpenAIReasoningEffort(upstreamBody, upstreamModel); normalized {
 		upstreamBody = normalizedBody
 	}
+	if openai.GPT63ModelID(upstreamModel) != "" {
+		normalizedBody, _, normalizeErr := normalizeGPT6ResponsesSampling(upstreamBody, upstreamModel)
+		if normalizeErr != nil {
+			return nil, normalizeErr
+		}
+		upstreamBody = normalizedBody
+	}
 	if cappedBody, changed, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, upstreamModel, upstreamBody); policyErr != nil {
 		if IsReasoningEffortPolicyDenied(policyErr) {
 			MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)

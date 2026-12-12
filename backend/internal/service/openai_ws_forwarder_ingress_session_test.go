@@ -507,8 +507,8 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_FollowupCreateCa
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
-			[]byte(`{"type":"response.completed","response":{"id":"resp_omit_model_1","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`),
-			[]byte(`{"type":"response.completed","response":{"id":"resp_omit_model_2","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_omit_model_1","model":"gpt-6.3-astra","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_omit_model_2","model":"gpt-6.3-astra","usage":{"input_tokens":1,"output_tokens":1}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -533,7 +533,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_FollowupCreateCa
 		Credentials: map[string]any{
 			"api_key": "sk-test",
 			"model_mapping": map[string]any{
-				"client-model": "gpt-5.1",
+				"client-model": "gpt-6.3-astra",
 			},
 		},
 		Extra: map[string]any{
@@ -586,7 +586,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_FollowupCreateCa
 	}()
 
 	writeCtx, cancelWrite := context.WithTimeout(context.Background(), 3*time.Second)
-	err = clientConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.create","model":"client-model","stream":false}`))
+	err = clientConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.create","model":"client-model","stream":false,"temperature":0.5,"logprobs":true}`))
 	cancelWrite()
 	require.NoError(t, err)
 
@@ -597,7 +597,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_FollowupCreateCa
 	require.Equal(t, "resp_omit_model_1", gjson.GetBytes(firstEvent, "response.id").String())
 
 	writeCtx, cancelWrite = context.WithTimeout(context.Background(), 3*time.Second)
-	err = clientConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.create","stream":false,"previous_response_id":"resp_omit_model_1"}`))
+	err = clientConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.create","stream":false,"previous_response_id":"resp_omit_model_1","top_p":0.9,"top_logprobs":3,"include":["reasoning.encrypted_content","message.output_text.logprobs"]}`))
 	cancelWrite()
 	require.NoError(t, err)
 
@@ -616,8 +616,15 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_FollowupCreateCa
 	}
 
 	require.Len(t, captureConn.writes, 2)
-	require.Equal(t, "gpt-5.1", gjson.Get(requestToJSONString(captureConn.writes[0]), "model").String())
-	require.Equal(t, "gpt-5.1", gjson.Get(requestToJSONString(captureConn.writes[1]), "model").String())
+	firstPayload := requestToJSONString(captureConn.writes[0])
+	require.Equal(t, "gpt-6.3-astra", gjson.Get(firstPayload, "model").String())
+	require.False(t, gjson.Get(firstPayload, "temperature").Exists())
+	require.False(t, gjson.Get(firstPayload, "logprobs").Exists())
+	secondPayload := requestToJSONString(captureConn.writes[1])
+	require.Equal(t, "gpt-6.3-astra", gjson.Get(secondPayload, "model").String())
+	require.False(t, gjson.Get(secondPayload, "top_p").Exists())
+	require.False(t, gjson.Get(secondPayload, "top_logprobs").Exists())
+	require.JSONEq(t, `["reasoning.encrypted_content"]`, gjson.Get(secondPayload, "include").Raw)
 	require.Equal(t, "resp_omit_model_1", gjson.Get(requestToJSONString(captureConn.writes[1]), "previous_response_id").String())
 }
 

@@ -2341,6 +2341,63 @@ func TestCompleteAPIKeyCodexModelsManifestForClientUsesSyncedMetadataForConverte
 	require.EqualValues(t, 999_000, models[0]["max_context_window"])
 }
 
+func TestCompleteAPIKeyCodexModelsManifestForClientPrefersLiveGPT63AudioSupport(t *testing.T) {
+	t.Parallel()
+
+	const model = "gpt-6.3-astra"
+	for _, tc := range []struct {
+		name    string
+		baseURL string
+		entry   string
+		synced  []string
+		want    []any
+	}{
+		{
+			name:    "official live list excludes audio",
+			baseURL: "https://api.openai.com/v1",
+			entry:   `{"id":"gpt-6.3-astra","input_modalities":["text","image"]}`,
+			synced:  []string{"text", "image", "audio"},
+			want:    []any{"text", "image"},
+		},
+		{
+			name:    "relay live list includes audio",
+			baseURL: "https://relay.example/v1",
+			entry:   `{"id":"gpt-6.3-astra","modalities":{"input":["text","image","audio"]}}`,
+			synced:  []string{"text", "image"},
+			want:    []any{"text", "image", "audio"},
+		},
+		{
+			name:    "relay falls back to synced audio",
+			baseURL: "https://relay.example/v1",
+			entry:   `{"id":"gpt-6.3-astra"}`,
+			synced:  []string{"text", "image", "audio"},
+			want:    []any{"text", "image", "audio"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := newCodexModelsAPIKeyTestAccount(tc.baseURL)
+			account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{
+				model: {ID: model, InputModalities: tc.synced},
+			}})
+			upstream := &codexModelsHTTPUpstreamStub{do: func(_ *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"data":[` + tc.entry + `]}`)),
+				}, nil
+			}}
+			svc := newCodexModelsAPIKeyTestService(upstream)
+
+			manifest, err := svc.FetchCodexModelsManifest(context.Background(), account, "0.177.3", "")
+			require.NoError(t, err)
+			require.NoError(t, svc.CompleteAPIKeyCodexModelsManifestForClient(manifest, account))
+			models := decodeCodexManifestModels(t, manifest.Body)
+			require.Len(t, models, 1)
+			require.Equal(t, tc.want, models[0]["input_modalities"])
+		})
+	}
+}
+
 func TestCompleteAPIKeyCodexModelsManifestForClientFillsMissingProviderFieldsWithoutOverwritingExplicitMetadata(t *testing.T) {
 	t.Parallel()
 

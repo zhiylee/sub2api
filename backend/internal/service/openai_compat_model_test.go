@@ -175,6 +175,56 @@ func TestForwardAsAnthropic_UsesExactFableMessagesDispatchModel(t *testing.T) {
 	require.Equal(t, "claude-fable-5", gjson.GetBytes(rec.Body.Bytes(), "model").String())
 }
 
+func TestForwardAsAnthropic_NormalizesGPT63ModelAndEffort(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	account := &Account{
+		ID:          1,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeAPIKey,
+		Concurrency: 1,
+		Credentials: map[string]any{"api_key": "sk-test"},
+		Extra:       map[string]any{"use_responses_api": true},
+	}
+	tests := []struct {
+		name       string
+		model      string
+		effort     string
+		wantModel  string
+		wantEffort string
+	}{
+		{name: "dated snapshot", model: "openai/GPT_6.3_ASTRA_2026_12_11", wantModel: "gpt-6.3-astra-2026-12-11", wantEffort: "medium"},
+		{name: "effort suffix", model: "openai/GPT_6.3_ASTRA_MAX", wantModel: "gpt-6.3-astra", wantEffort: "max"},
+		{name: "explicit effort wins", model: "openai/GPT_6.3_ASTRA_MAX", effort: "low", wantModel: "gpt-6.3-astra", wantEffort: "low"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			request := apicompat.AnthropicRequest{
+				Model:     tt.model,
+				MaxTokens: 16,
+				Messages:  []apicompat.AnthropicMessage{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+			}
+			if tt.effort != "" {
+				request.OutputConfig = &apicompat.AnthropicOutputConfig{Effort: tt.effort}
+			}
+			body, err := json.Marshal(request)
+			require.NoError(t, err)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			upstream := &httpUpstreamRecorder{resp: openAICompatSSECompletedResponse("resp_gpt63", tt.wantModel)}
+			svc := &OpenAIGatewayService{httpUpstream: upstream}
+
+			result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, tt.wantModel, result.UpstreamModel)
+			require.Equal(t, tt.wantModel, gjson.GetBytes(upstream.lastBody, "model").String())
+			require.Equal(t, tt.wantEffort, gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
+		})
+	}
+}
+
 func TestForwardAsAnthropic_NormalizesRoutingAndEffortForGpt54XHigh(t *testing.T) {
 	t.Parallel()
 	gin.SetMode(gin.TestMode)
