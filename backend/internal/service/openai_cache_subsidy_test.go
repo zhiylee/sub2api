@@ -117,7 +117,9 @@ func TestOpenAICacheSubsidyControls(t *testing.T) {
 		{"image output", func(i *OpenAIRecordUsageInput) { i.Result.ImageCount = 1 }, 6941, 6941},
 		{"writes", func(i *OpenAIRecordUsageInput) { i.Result.Usage.CacheCreationInputTokens = 10 }, 6941, 6941},
 		{"margin restricts next item", func(i *OpenAIRecordUsageInput) {
-			i.Account.Extra[OpenAICacheSubsidyExtraKey].(map[string]any)[cacheSubsidyTestModel].(map[string]any)["limit_percent"] = 100
+			i.Account.Extra[OpenAICacheSubsidyExtraKey] = map[string]any{
+				cacheSubsidyTestModel: map[string]any{"limit_percent": 100, "min_margin_percent": 15.0},
+			}
 		}, 7605, 7605},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -178,11 +178,11 @@ func (a *openAICacheAttribution) rewriteUsage(usage gjson.Result, billedCached i
 	var from int
 	copyUntil := func(end int) {
 		if from <= a.summaryStart && a.summaryStart < end {
-			b.WriteString(usage.Raw[from:a.summaryStart])
-			b.WriteString(summary)
+			_, _ = b.WriteString(usage.Raw[from:a.summaryStart])
+			_, _ = b.WriteString(summary)
 			from = a.summaryEnd
 		}
-		b.WriteString(usage.Raw[from:end])
+		_, _ = b.WriteString(usage.Raw[from:end])
 	}
 	remaining := billedCached
 	var previous int
@@ -197,7 +197,7 @@ func (a *openAICacheAttribution) rewriteUsage(usage gjson.Result, billedCached i
 		remaining -= count
 		if count != part.count {
 			copyUntil(part.start)
-			b.WriteString(strconv.Itoa(count))
+			_, _ = b.WriteString(strconv.Itoa(count))
 			from = part.end
 		}
 	}
