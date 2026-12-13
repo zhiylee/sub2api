@@ -40,6 +40,7 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.29..release/
 | FAST-001 | 账号级强制与免费 Fast / Ultra Fast | 保留档位优先级、优惠明细和 `253_usage_log_actual_cost_before_discount.sql` | `a62901bf1`、`cc124fcb8`、`60c5706fa`、`ee385c7da` |
 | CTX-001 | Codex Desktop Page、浏览器上下文和 HTTP 桥接 | 共用官方上下文解析，在 WS 转 HTTP 每轮重放时接入 | `4f1a5c9e4` |
 | CI-001 | 固定版本 hotfix 镜像及产物版本验证 | 保留回归与 lint 修复，正式发布仅构建 Linux amd64 和 arm64 | `9dff8dd78`、`d04bf827d`、`70484ffdc` |
+| CI-002 | [二开发版流程](.github/release-tools/README.md) | 分支并行测试与构建，正式 tag 复用同一提交的安装包，核验发布结果 | `Downstream-Patch: CI-002` |
 | TEST-001 | Fast、Ultra Fast 与缓存写入回归 | 随 FAST-001 迁移，覆盖账号档位优先级、GPT-6.2 套餐资格和 30m / 12h 用量 | 同 FAST-001 |
 | UPD-001 | 自有在线升级、远程回退与 zy 修订排序 | 保留正式 zy 发行规则、独立缓存与安装适配，沿用官方发版前版本校验 | `d123c2453` |
 | UPD-002 | 独立展示官方发布与新版提示 | 保留官方版本查询、独立缓存和前端提示 | `d123c2453` |
@@ -81,7 +82,8 @@ UPD-001 / UPD-002 参考历史 `7af4074ea`、`79824dd94`、`2db65f778` 的行为
 分别放在独立文件中。两项功能及其发布适配归为一个功能提交，后续可按这些文件边界部分退役。
 官方支持可配置更新源、zy 修订或官方发布提醒时，逐项检查并退役相应适配，不能只替换仓库地址。
 完整自有发布使用 `vX.Y.Z-zy.N`。从 `v0.2.28-zy.2` 之后的版本起，正式发布构建 Linux amd64 和 arm64 的安装包和镜像，并发布 `checksums.txt`。simple 模式缺少安装包，禁止用于正式自有 zy 发布。
-发版前在集成分支提交与 tag 匹配的 `backend/cmd/server/VERSION`，由官方发布流程校验。
+日常发版用 `python3 .github/release-tools/ship.py --notes /tmp/changes.md` 预览，确认后追加 `--publish`。
+脚本在集成分支提交版本号和发布说明，等待 CI 与安全扫描通过后推送注解 tag。Release 再校验 tag、VERSION、提交及安装包。
 Release 页的一键安装命令从对应版本 tag 获取自有安装脚本，避免使用仍镜像官方代码的 `main`。
 
 ## 下次升级
