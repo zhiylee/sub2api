@@ -2550,6 +2550,16 @@ func CacheTTLOverriddenNEQ(v bool) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldNEQ(FieldCacheTTLOverridden, v))
 }
 
+// OpenaiCacheDetailsIsNil applies the IsNil predicate on the "openai_cache_details" field.
+func OpenaiCacheDetailsIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldOpenaiCacheDetails))
+}
+
+// OpenaiCacheDetailsNotNil applies the NotNil predicate on the "openai_cache_details" field.
+func OpenaiCacheDetailsNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldOpenaiCacheDetails))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldCreatedAt, v))

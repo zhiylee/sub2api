@@ -2050,7 +2050,9 @@
         v-model:free="openAIFreeFast"
         v-model:force-ultrafast="openAIForceUltrafast"
         v-model:free-ultrafast="openAIFreeUltrafast"
-      />
+      >
+        <OpenAIUpstreamFreeFast v-if="account.type === 'apikey'" v-model="openAIUpstreamFreeFast" />
+      </OpenAIAccountFastSettings>
 
       <!-- OpenAI 自动透传开关（OAuth/API Key） -->
       <div
@@ -2247,6 +2249,7 @@
           v-if="!isSparkShadow && openAITextGenerationCapabilityEnabled && openAIResponsesMode !== 'force_chat_completions'"
           :key="account.id"
           v-model="openAIPromptCacheModels"
+          v-model:subsidies="openAICacheSubsidies"
           :account="account"
           :candidates="[...allowedModels, ...modelMappings.map(m => m.to.trim())]"
           :settings-changed="openAIAlphaSearchSettingsChanged || openAIResponsesMode !== normalizeOpenAIResponsesMode(account.extra?.openai_responses_mode)"
@@ -3583,7 +3586,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import OpenAIAlphaSearchSettings from './OpenAIAlphaSearchSettings.vue'
 import OpenAIPromptCacheSettings from './OpenAIPromptCacheSettings.vue'
-import { promptCacheModels, applyPromptCacheModels } from './openAIPromptCache'
+import { promptCacheModels, cacheSubsidies, applyPromptCacheModels, type CacheSubsidies } from './openAIPromptCache'
 import { applyOpenAIAlphaSearchSetting, isOpenAIAlphaSearchEnabled } from './openAIAlphaSearch'
 import { applyOpenAIEndpointCapabilities, readOpenAIEndpointCapabilities } from './openAIEndpointCapabilities'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
@@ -3597,6 +3600,7 @@ import {
   readPoolModeRetryStatusCodes
 } from '@/components/account/accountErrorPolicyCredentials'
 import OpenAIAccountFastSettings from '@/components/account/OpenAIAccountFastSettings.vue'
+import OpenAIUpstreamFreeFast from './OpenAIUpstreamFreeFast.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
   applyOpenAIImageSizeTiersToExtra,
@@ -4341,6 +4345,7 @@ const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
 const openAIForceFast = ref(false)
 const openAIFreeFast = ref(false)
+const openAIUpstreamFreeFast = ref(false)
 const openAIForceUltrafast = ref(false)
 const openAIFreeUltrafast = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
@@ -4360,6 +4365,7 @@ const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 const openAIAlphaSearchEnabled = ref(true)
 const openAIPromptCacheModels = ref<string[]>([])
+const openAICacheSubsidies = ref<CacheSubsidies>({})
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
@@ -4862,6 +4868,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openAIResponsesMode.value = 'auto'
   openAIAlphaSearchEnabled.value = isOpenAIAlphaSearchEnabled(newAccount.extra)
   openAIPromptCacheModels.value = promptCacheModels(newAccount.extra)
+  openAICacheSubsidies.value = cacheSubsidies(newAccount.extra)
+  openAIUpstreamFreeFast.value = extra?.openai_upstream_free_fast === true
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openAICompactModelMappings.value = []
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
@@ -6480,7 +6488,10 @@ const handleSubmit = async () => {
         newExtra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
       } else if (props.account.type === 'apikey') {
         newExtra.openai_apikey_responses_websockets_v2_mode = openaiAPIKeyResponsesWebSocketV2Mode.value
-        applyPromptCacheModels(newExtra, openAIPromptCacheModels.value)
+        applyPromptCacheModels(newExtra, openAIPromptCacheModels.value, openAICacheSubsidies.value)
+        if (openAIUpstreamFreeFast.value || 'openai_upstream_free_fast' in currentExtra) {
+          newExtra.openai_upstream_free_fast = openAIUpstreamFreeFast.value
+        }
         newExtra.openai_apikey_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiAPIKeyResponsesWebSocketV2Mode.value)
       }
       delete newExtra.responses_websockets_v2_enabled

@@ -44845,6 +44845,8 @@ type UsageLogMutation struct {
 	video_duration_seconds       *int
 	addvideo_duration_seconds    *int
 	cache_ttl_overridden         *bool
+	openai_cache_details         *jsontext.Value
+	appendopenai_cache_details   jsontext.Value
 	created_at                   *time.Time
 	clearedFields                map[string]struct{}
 	user                         *int64
@@ -47439,6 +47441,71 @@ func (m *UsageLogMutation) ResetCacheTTLOverridden() {
 	m.cache_ttl_overridden = nil
 }
 
+// SetOpenaiCacheDetails sets the "openai_cache_details" field.
+func (m *UsageLogMutation) SetOpenaiCacheDetails(j jsontext.Value) {
+	m.openai_cache_details = &j
+	m.appendopenai_cache_details = nil
+}
+
+// OpenaiCacheDetails returns the value of the "openai_cache_details" field in the mutation.
+func (m *UsageLogMutation) OpenaiCacheDetails() (r jsontext.Value, exists bool) {
+	v := m.openai_cache_details
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOpenaiCacheDetails returns the old "openai_cache_details" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldOpenaiCacheDetails(ctx context.Context) (v jsontext.Value, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOpenaiCacheDetails is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOpenaiCacheDetails requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOpenaiCacheDetails: %w", err)
+	}
+	return oldValue.OpenaiCacheDetails, nil
+}
+
+// AppendOpenaiCacheDetails adds j to the "openai_cache_details" field.
+func (m *UsageLogMutation) AppendOpenaiCacheDetails(j jsontext.Value) {
+	m.appendopenai_cache_details = append(m.appendopenai_cache_details, j...)
+}
+
+// AppendedOpenaiCacheDetails returns the list of values that were appended to the "openai_cache_details" field in this mutation.
+func (m *UsageLogMutation) AppendedOpenaiCacheDetails() (jsontext.Value, bool) {
+	if len(m.appendopenai_cache_details) == 0 {
+		return nil, false
+	}
+	return m.appendopenai_cache_details, true
+}
+
+// ClearOpenaiCacheDetails clears the value of the "openai_cache_details" field.
+func (m *UsageLogMutation) ClearOpenaiCacheDetails() {
+	m.openai_cache_details = nil
+	m.appendopenai_cache_details = nil
+	m.clearedFields[usagelog.FieldOpenaiCacheDetails] = struct{}{}
+}
+
+// OpenaiCacheDetailsCleared returns if the "openai_cache_details" field was cleared in this mutation.
+func (m *UsageLogMutation) OpenaiCacheDetailsCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldOpenaiCacheDetails]
+	return ok
+}
+
+// ResetOpenaiCacheDetails resets all changes to the "openai_cache_details" field.
+func (m *UsageLogMutation) ResetOpenaiCacheDetails() {
+	m.openai_cache_details = nil
+	m.appendopenai_cache_details = nil
+	delete(m.clearedFields, usagelog.FieldOpenaiCacheDetails)
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *UsageLogMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -47644,7 +47711,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 49)
+	fields := make([]string, 0, 50)
 	if m.user != nil {
 		fields = append(fields, usagelog.FieldUserID)
 	}
@@ -47789,6 +47856,9 @@ func (m *UsageLogMutation) Fields() []string {
 	if m.cache_ttl_overridden != nil {
 		fields = append(fields, usagelog.FieldCacheTTLOverridden)
 	}
+	if m.openai_cache_details != nil {
+		fields = append(fields, usagelog.FieldOpenaiCacheDetails)
+	}
 	if m.created_at != nil {
 		fields = append(fields, usagelog.FieldCreatedAt)
 	}
@@ -47896,6 +47966,8 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.VideoDurationSeconds()
 	case usagelog.FieldCacheTTLOverridden:
 		return m.CacheTTLOverridden()
+	case usagelog.FieldOpenaiCacheDetails:
+		return m.OpenaiCacheDetails()
 	case usagelog.FieldCreatedAt:
 		return m.CreatedAt()
 	}
@@ -48003,6 +48075,8 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldVideoDurationSeconds(ctx)
 	case usagelog.FieldCacheTTLOverridden:
 		return m.OldCacheTTLOverridden(ctx)
+	case usagelog.FieldOpenaiCacheDetails:
+		return m.OldOpenaiCacheDetails(ctx)
 	case usagelog.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	}
@@ -48349,6 +48423,13 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetCacheTTLOverridden(v)
+		return nil
+	case usagelog.FieldOpenaiCacheDetails:
+		v, ok := value.(jsontext.Value)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOpenaiCacheDetails(v)
 		return nil
 	case usagelog.FieldCreatedAt:
 		v, ok := value.(time.Time)
@@ -48732,6 +48813,9 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	if m.FieldCleared(usagelog.FieldVideoDurationSeconds) {
 		fields = append(fields, usagelog.FieldVideoDurationSeconds)
 	}
+	if m.FieldCleared(usagelog.FieldOpenaiCacheDetails) {
+		fields = append(fields, usagelog.FieldOpenaiCacheDetails)
+	}
 	return fields
 }
 
@@ -48811,6 +48895,9 @@ func (m *UsageLogMutation) ClearField(name string) error {
 		return nil
 	case usagelog.FieldVideoDurationSeconds:
 		m.ClearVideoDurationSeconds()
+		return nil
+	case usagelog.FieldOpenaiCacheDetails:
+		m.ClearOpenaiCacheDetails()
 		return nil
 	}
 	return fmt.Errorf("unknown UsageLog nullable field %s", name)
@@ -48963,6 +49050,9 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldCacheTTLOverridden:
 		m.ResetCacheTTLOverridden()
+		return nil
+	case usagelog.FieldOpenaiCacheDetails:
+		m.ResetOpenaiCacheDetails()
 		return nil
 	case usagelog.FieldCreatedAt:
 		m.ResetCreatedAt()

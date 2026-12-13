@@ -529,6 +529,7 @@ import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
 import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vue'
 import AccountTestModal from '@/components/admin/account/AccountTestModal.vue'
+import { applyPromptCacheModels, promptCacheModels } from '@/components/account/openAIPromptCache'
 import AccountStatsModal from '@/components/admin/account/AccountStatsModal.vue'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
@@ -2340,7 +2341,9 @@ const handleProbeUpstreamBilling = async (account: Account) => {
 const handleAccountCacheUpdated = (updated: Account) => {
   const row = accounts.value.find(account => account.id === updated.id)
   if (!row) return
-  row.extra = { ...row.extra, openai_prompt_cache_models: updated.extra?.openai_prompt_cache_models }
+  const extra = { ...row.extra }
+  applyPromptCacheModels(extra, promptCacheModels(updated.extra))
+  row.extra = extra
   row.updated_at = updated.updated_at
 }
 

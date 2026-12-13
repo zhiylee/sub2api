@@ -2,6 +2,29 @@ export default {
   promptCache: {
     models: '指令缓存优化模型',
     title: '缓存诊断',
+    subsidy: '缓存补贴',
+    subsidyHint: '上游汇总缓存为零时不补贴。输入项只累计开头连续命中的部分，顶层字段单独计算。补贴受命中率上限和最低毛利率约束，采购成本使用账号计费倍率。移除模型会清除对应补贴。',
+    removeSubsidy: '移出优化列表也会清除该模型的缓存补贴设置。',
+    subsidyLimit: '补贴后命中率上限（%）',
+    minMargin: '最低毛利率（%）',
+    usage: {
+      rule: '缓存处理',
+      status: '分项核对',
+      statuses: {
+        valid: '分项有效',
+        missing: '未提供分项',
+        invalid: '分项无效',
+        input_mismatch: '总输入不一致',
+        cached_mismatch: '分项缓存低于上游汇总'
+      },
+      instructions: '顶层指令 · 输入 / 缓存',
+      billed: '用户计费缓存读取',
+      upstream: '上游缓存读取',
+      subsidyTokens: '补贴缓存量',
+      savings: '用户少付',
+      cost: '采购成本（含倍率）',
+      margin: '实际毛利率'
+    },
     hint: '按映射后的上游模型生效，留空即关闭。选中后，缺少指令的普通对话会使用对应的内置 Codex 模板，可能改变上游默认行为。同步只刷新候选。',
     unsaved: '请先保存账号改动，再测试已保存的配置。',
     route: '请求模型 → 出站模型',
@@ -66,6 +89,7 @@ export default {
     arm: { off: '关闭', on: '开启', saved: '已保存' },
     rule: {
       unchanged: '原样转发',
+      continuation: '续接会话，补短句',
       move_template: '迁移模板',
       reuse_developer: '保留开发者指令，补短句',
       fill_template: '补模板和短句',

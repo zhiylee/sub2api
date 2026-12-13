@@ -229,6 +229,7 @@ func TestUserUsageListKeepsUserBillingAndIPWithoutAdminCostFields(t *testing.T) 
 			ChannelID:             &channelID,
 			AccountRateMultiplier: &accountRateMultiplier,
 			AccountStatsCost:      &accountStatsCost,
+			OpenAICacheDetails:    &service.OpenAICacheDetails{CacheSubsidyTokens: 500},
 		}},
 	}
 	router := newUserUsageRequestTypeTestRouter(repo)
@@ -251,6 +252,8 @@ func TestUserUsageListKeepsUserBillingAndIPWithoutAdminCostFields(t *testing.T) 
 	require.NotContains(t, body, "upstream_endpoint")
 	require.NotContains(t, body, "account_rate_multiplier")
 	require.NotContains(t, body, "account_stats_cost")
+	require.NotContains(t, body, "openai_cache_details")
+	require.NotContains(t, body, "cache_subsidy_tokens")
 	require.NotContains(t, body, "upstream_model")
 	require.NotContains(t, body, "upstream_response_model")
 	require.NotContains(t, body, "upstream_model_mismatch")

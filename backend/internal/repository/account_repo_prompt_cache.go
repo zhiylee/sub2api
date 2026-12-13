@@ -30,7 +30,7 @@ func (r *accountRepository) UpdateOpenAIPromptCacheModels(ctx context.Context, a
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err = r.UpdateExtra(dbent.NewTxContext(ctx, tx), account.ID, map[string]any{"openai_prompt_cache_models": models}); err != nil {
+	if err = r.UpdateExtra(dbent.NewTxContext(ctx, tx), account.ID, service.OpenAIPromptCacheModelUpdates(account, models)); err != nil {
 		return time.Time{}, err
 	}
 	updated, err := tx.Account.Query().Where(dbaccount.IDEQ(account.ID)).Select(dbaccount.FieldUpdatedAt).Only(ctx)

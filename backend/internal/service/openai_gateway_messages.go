@@ -395,7 +395,8 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	if account.Platform == PlatformGrok {
 		upstreamReq, err = buildGrokResponsesRequest(upstreamCtx, c, account, responsesBody, token, grokCacheIdentity, s.cfg, s.settingService)
 	} else {
-		outbound, _ := applyOpenAIPromptCache(account, upstreamModel, responsesBody)
+		outbound, cacheRule := applyOpenAIPromptCache(account, upstreamModel, responsesBody)
+		httpCacheBilling(c).prepareCompat(originalModel, billingModel, upstreamModel, cacheRule, responsesBody, responsesReq)
 		upstreamReq, err = s.buildUpstreamRequest(upstreamCtx, c, account, outbound, token, isStream, promptCacheKey, false)
 	}
 	releaseUpstreamCtx()
@@ -565,6 +566,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 
 	// Propagate ServiceTier and ReasoningEffort to result for billing
+	httpCacheBilling(c).attach(result)
 	if handleErr == nil && result != nil {
 		if compatContinuationEnabled && promptCacheKey != "" && result.ResponseID != "" {
 			s.bindOpenAICompatSessionResponseID(ctx, c, account, promptCacheKey, result.ResponseID)
@@ -967,6 +969,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 								usage = copyOpenAIUsageFromResponsesUsage(response.Usage)
 							}
 							outputSlots.fillTerminalOutput(event.Type, response)
+							s.applyCompatCacheBilling(c, &event, payload, &usage)
 							return response, usage, acc, prior, nil
 						}
 					}
@@ -1019,6 +1022,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 					usage = copyOpenAIUsageFromResponsesUsage(response.Usage)
 				}
 				outputSlots.fillTerminalOutput(event.Type, response)
+				s.applyCompatCacheBilling(c, &event, payload, &usage)
 				return response, usage, acc, prior, nil
 			}
 
@@ -1178,6 +1182,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 					usage = copyOpenAIUsageFromResponsesUsage(event.Response.Usage)
 				}
 			}
+			s.applyCompatCacheBilling(c, &event, payload, &usage)
 			// cyber_policy 致命不可重试：标记供 handler 事后记录；以 Anthropic SSE error 事件
 			// 回写让客户端感知并停止重试（F4），丢弃后续转换输出。
 			if eventType == "response.failed" || isBareErrorEvent {

@@ -238,6 +238,23 @@
         </p>
       </div>
 
+      <div v-if="allOpenAIAPIKey" class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-600">
+        <label class="flex items-center justify-between gap-4 text-sm font-medium">
+          {{ t('admin.accounts.openaiFast.bulkUpstreamFree') }}
+          <input
+            id="bulk-edit-openai-upstream-free-fast-enabled"
+            v-model="enableOpenAIUpstreamFreeFast"
+            type="checkbox"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </label>
+        <OpenAIUpstreamFreeFast
+          v-model="openAIUpstreamFreeFast"
+          :disabled="!enableOpenAIUpstreamFreeFast"
+          :class="!enableOpenAIUpstreamFreeFast && 'opacity-50'"
+        />
+      </div>
+
       <!-- OpenAI API Key ignore default service_tier downgrade -->
       <div
         v-if="allOpenAIAPIKey"
@@ -1676,6 +1693,7 @@ import {
 } from '@/components/account/credentialsBuilder'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import OpenAIUpstreamFreeFast from './OpenAIUpstreamFreeFast.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
   OPENAI_IMAGE_SIZE_TIERS_EXTRA_KEY,
@@ -1844,6 +1862,8 @@ const enableOpenAIPassthroughModelFilter = ref(false)
 const enableOpenAIFlattenNamespaces = ref(false)
 const enableOpenAILongContextBilling = ref(false)
 const enableOpenAIIgnoreDefaultServiceTierDowngrade = ref(false)
+const enableOpenAIUpstreamFreeFast = ref(false)
+const openAIUpstreamFreeFast = ref(false)
 const enableOpenAIImageSizeTiers = ref(false)
 const enableOpenAIEndpointCapabilities = ref(false)
 const enableOpenAIAlphaSearchUpdate = ref(false)
@@ -2184,6 +2204,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
   }
 
+  if (enableOpenAIUpstreamFreeFast.value && allOpenAIAPIKey.value) {
+    ensureExtra().openai_upstream_free_fast = openAIUpstreamFreeFast.value
+  }
+
   if (applyOpenAIIgnoreDefaultServiceTierDowngrade) {
     const extra = ensureExtra()
     extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] =
@@ -2412,6 +2436,7 @@ const handleSubmit = async () => {
     enableOpenAIFlattenNamespaces.value ||
     (enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIIgnoreDefaultServiceTierDowngrade.value && allOpenAIAPIKey.value) ||
+    (enableOpenAIUpstreamFreeFast.value && allOpenAIAPIKey.value) ||
     (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
     (enableOpenAIAlphaSearchUpdate.value && allOpenAIAPIKey.value) ||
@@ -2590,6 +2615,8 @@ watch(
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAILongContextBilling.value = false
       enableOpenAIIgnoreDefaultServiceTierDowngrade.value = false
+      enableOpenAIUpstreamFreeFast.value = false
+      openAIUpstreamFreeFast.value = false
       enableOpenAIImageSizeTiers.value = false
       enableOpenAIEndpointCapabilities.value = false
       enableOpenAIAlphaSearchUpdate.value = false

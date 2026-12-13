@@ -1,18 +1,21 @@
 # 账号级 OpenAI Fast
 
-在「账号管理 → 编辑 OpenAI 账号 → OpenAI Fast 模式」设置四个独立开关。
+在「账号管理 → 编辑 OpenAI 账号 → OpenAI Fast 模式」设置出站档位与客户优惠。OpenAI API Key 账号另有采购侧开关。
 
 - **强制使用 Fast（priority）**：选中该账号后，把请求档位写为 `priority`，然后继续执行全局 Fast/Flex 策略。
 - **免费 Fast**：对该账号最终以 `priority` 发出的请求，按相同请求的 Standard 价格向客户扣费。本开关不主动申请 Fast，也不免除上游费用。
 - **强制使用 Ultra Fast（ultrafast）** 在上游模型和账号符合资格时，把请求档位写为 `ultrafast`，然后执行全局 Fast/Flex 策略。
 - **免费 Ultra Fast** 对该账号最终以 `ultrafast` 发出的请求按 Standard 价格向客户扣费。开关对使用此账号的所有分组生效，新加入分组的账号需要单独配置。
 
-配置存放在现有 `accounts.extra` 中，无需数据库迁移：
+- **上游免费 Fast** 仅在 OpenAI API Key 账号上生效。上游免收 Fast 加速费时开启。最终出站为 `priority` 时，账号额度和账号统计按原始用量的 Standard 价计算，账号统计仍优先采用自定义规则。此开关不影响出站档位、客户价格或 Ultra Fast。即使未启用[缓存补贴](openai-cache-subsidy.md)，采购设置也生效。
+
+开关保存在 `accounts.extra` 中。
 
 ```json
 {
   "openai_force_fast": true,
   "openai_free_fast": true,
+  "openai_upstream_free_fast": true,
   "openai_force_ultrafast": true,
   "openai_free_ultrafast": true
 }
@@ -24,7 +27,7 @@
 
 影子账号使用自身的 Fast 设置，不自动继承母账号。故障切换时按每次选中的账号计算，原始入站请求体保持可复用。
 
-两个免费开关仅处理各自的档位。用量记录保留实际出站档位和对应的基准费用，`actual_cost` 记录按 Standard 重算的客户扣费。
+面向客户的两个免费开关仅处理各自的档位。用量记录保留实际出站档位和对应的基准费用，`actual_cost` 记录按 Standard 重算的客户扣费。
 
 ## 同步上游时的检查点
 

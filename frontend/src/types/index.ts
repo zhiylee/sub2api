@@ -1925,7 +1925,20 @@ export interface UsageLogAccountSummary {
   name: string
 }
 
+export interface OpenAICacheDetails {
+  upstream_cache_read_tokens: number
+  attributed_cached_tokens: number | null
+  instructions_tokens: number | null
+  instructions_cached_tokens: number | null
+  prompt_cache_rule: string
+  cache_subsidy_tokens: number
+  cache_subsidy_cost: number
+  cache_subsidy_upstream_cost: number | null
+  attribution_status: 'valid' | 'missing' | 'invalid' | 'input_mismatch' | 'cached_mismatch'
+}
+
 export interface AdminUsageLog extends UsageLog {
+  openai_cache_details?: OpenAICacheDetails | null
   upstream_model?: string | null
   upstream_reasoning_effort?: string | null
   upstream_response_model?: string | null

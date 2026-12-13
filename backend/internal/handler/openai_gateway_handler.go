@@ -1023,6 +1023,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if isPoolAttempt {
 				forwardCtx = attemptPolicy.AttemptCtx
 			}
+			service.BeginOpenAICacheBilling(c, forwardCtx, account, apiKey, clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, ""), pricingAt)
 			return h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
 		}()
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
@@ -1706,6 +1707,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			if isPoolAttemptMsg {
 				forwardCtx = attemptPolicyMsg.AttemptCtx
 			}
+			service.BeginOpenAICacheBilling(c, forwardCtx, account, apiKey, clientRequestedUsageFields(c, attemptPolicyMsg.Mapping, reqModel, ""), pricingAt)
 			return h.gatewayService.ForwardAsAnthropic(forwardCtx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
 		}()
 		var cyberBlockBodyMsg []byte
@@ -3539,10 +3541,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			turnStarts[turn] = startedAt
 			turnStartsMu.Unlock()
 		}
-		getTurnStart := func(turn int) time.Time {
+		getTurnStart := func(turn int, consume bool) time.Time {
 			turnStartsMu.Lock()
 			startedAt := turnStarts[turn]
-			delete(turnStarts, turn)
+			if consume {
+				delete(turnStarts, turn)
+			}
 			turnStartsMu.Unlock()
 			return startedAt
 		}
@@ -3556,6 +3560,23 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		// 后续 turn 的计费分组同样在 BeforeTurn 经认证缓存重取，使分组调价对
 		// 已打开的连接生效。
 		var turnBillingAPIKeys openAIWSTurnBillingAPIKeys
+		turnBillingModels := func(turn int, result *service.OpenAIForwardResult) (string, string, service.ChannelMappingResult) {
+			requested, upstream := wsAttemptModel, ""
+			if result != nil {
+				if model := strings.TrimSpace(result.Model); turn > 1 && model != "" {
+					requested = model
+				}
+				upstream = strings.TrimSpace(result.UpstreamModel)
+			}
+			if upstream == "" {
+				upstream = requested
+			}
+			if snapshot := turnChannelMapping.Load(); snapshot != nil && snapshot.turn == turn {
+				return requested, upstream, snapshot.mapping
+			}
+			mapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(wsAttemptCtx, apiKey.GroupID, requested)
+			return requested, upstream, mapping
+		}
 		turnRequestModel := wsAttemptModel
 		var conversationTurnPayload []byte
 		// Passthrough ingress does not invoke BeforeTurn for the first frame.
@@ -3699,8 +3720,19 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				conversationTurnPayload = nil
 				return nil
 			},
+			CacheBilling: func(turn int, result *service.OpenAIForwardResult) *service.OpenAIRecordUsageInput {
+				requested, upstream, mapping := turnBillingModels(turn, result)
+				result.BillingModel = openAIWSTurnBillingModel(result, mapping, requested, upstream)
+				return &service.OpenAIRecordUsageInput{
+					Result: result, Account: account, User: apiKey.User,
+					APIKey:             turnBillingAPIKeys.forTurn(turn, apiKey),
+					PricingAt:          turnPricing.currentOr(getTurnStart(turn, false)),
+					QuotaPlatform:      service.QuotaPlatform(wsAttemptCtx, apiKey),
+					ChannelUsageFields: mapping.ToUsageFields(requested, upstream),
+				}
+			},
 			AfterTurn: func(turn int, result *service.OpenAIForwardResult, turnErr error) {
-				turnStart := getTurnStart(turn)
+				turnStart := getTurnStart(turn, true)
 				cyberBlockBody := takeCyberTurnBody(turn)
 				// 每次 attempt 都清 cyber mark；failover 链结束前保留 recorded guard，
 				// 避免同一逻辑 turn 换号后重复落风控。CyberBlocked 必须在 submit 前
@@ -3709,25 +3741,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					clearCyberPolicyAttemptState(c, !cyberBlockPendingAfterFailover)
 				}()
 				releaseTurnSlots()
-				turnRequestedModel := wsAttemptModel
-				turnUpstreamModel := ""
-				if result != nil && turn > 1 {
-					if model := strings.TrimSpace(result.Model); model != "" {
-						turnRequestedModel = model
-					}
-				}
-				if result != nil {
-					turnUpstreamModel = strings.TrimSpace(result.UpstreamModel)
-				}
-				var turnMapping service.ChannelMappingResult
-				if snapshot := turnChannelMapping.Load(); snapshot != nil && snapshot.turn == turn {
-					turnMapping = snapshot.mapping
-				} else {
-					turnMapping, _ = h.gatewayService.ResolveChannelMappingAndRestrict(wsAttemptCtx, apiKey.GroupID, turnRequestedModel)
-				}
-				if turnUpstreamModel == "" {
-					turnUpstreamModel = turnRequestedModel
-				}
+				turnRequestedModel, turnUpstreamModel, turnMapping := turnBillingModels(turn, result)
 				turnUsageFields := turnMapping.ToUsageFields(turnRequestedModel, turnUpstreamModel)
 				cyberMarked := service.GetOpsCyberPolicy(c) != nil
 				h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash)
@@ -4124,9 +4138,7 @@ func (h *OpenAIGatewayHandler) submitUsageRecordTask(parent context.Context, tas
 }
 
 func (h *OpenAIGatewayHandler) submitOpenAIUsageRecordTask(parent context.Context, result *service.OpenAIForwardResult, task service.UsageRecordTask) {
-	// Money-critical bills never drop on pool overflow: media, search surcharge, voice.
-	if result != nil && (result.ImageCount > 0 || result.VideoCount > 0 ||
-		result.SearchCount > 0 || result.WebSearchCalls > 0 || result.AudioUsage != nil) {
+	if result.RequiresMandatoryUsageRecord() {
 		h.submitMandatoryUsageRecordTask(parent, task)
 		return
 	}

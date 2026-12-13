@@ -99,6 +99,7 @@
         <p v-if="!settings.enabled" class="text-xs text-amber-700 dark:text-amber-300">
           {{ t(settings.has_template ? 'admin.promptCache.warning' : 'admin.promptCache.noTemplate') }}
         </p>
+        <p v-else class="text-xs text-amber-700 dark:text-amber-300">{{ t('admin.promptCache.removeSubsidy') }}</p>
         <div class="flex flex-wrap gap-2">
           <button type="button" class="btn btn-primary" data-testid="cache-confirm" :disabled="busy" @click="save">
             <Icon name="check" size="sm" /> {{ t(settings.enabled ? 'admin.promptCache.remove' : 'admin.promptCache.enable') }}

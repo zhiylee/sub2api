@@ -36,6 +36,7 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.29..release/
 | --- | --- | --- | --- |
 | BILL-001 | OpenAI 按最终出站 `service_tier` 计费 | 保留。响应档位仅用于诊断，官方自定义中转开关只保留配置兼容性 | `b05be22c4` |
 | BILL-002 | 分组逐模型 Token 倍率 | 保留倍率优先级、组合分组余额预留、WS 逐轮及故障转移重放定价 | `82f6c9bea`、`f440e5e71` |
+| BILL-003 | OpenAI 按模型补贴缓存 | [缓存归因、客户计费与上游成本](backend/dev-docs/openai-cache-subsidy.md)，含迁移 254 | 基于 `54768a7a8` 的缓存诊断 |
 | FAST-001 | 账号级强制与免费 Fast / Ultra Fast | 保留档位优先级、优惠明细和 `253_usage_log_actual_cost_before_discount.sql` | `a62901bf1`、`cc124fcb8`、`60c5706fa`、`ee385c7da` |
 | CTX-001 | Codex Desktop Page、浏览器上下文和 HTTP 桥接 | 共用官方上下文解析，在 WS 转 HTTP 每轮重放时接入 | `4f1a5c9e4` |
 | CI-001 | 固定版本 hotfix 镜像及产物版本验证 | 保留回归与 lint 修复，正式发布仅构建 Linux amd64 和 arm64 | `9dff8dd78`、`d04bf827d`、`70484ffdc` |

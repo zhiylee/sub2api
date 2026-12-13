@@ -2,6 +2,29 @@ export default {
   promptCache: {
     models: 'Models for instruction caching',
     title: 'Cache diagnostics',
+    subsidy: 'Cache subsidy',
+    subsidyHint: 'No subsidy applies when upstream cache reads are zero. Only the cached input prefix counts. Top-level fields count separately. The hit rate cap and minimum margin both apply. Upstream costs use the account billing multiplier. Removing a model clears its subsidy.',
+    removeSubsidy: 'Removing this model from optimization also clears its cache subsidy settings.',
+    subsidyLimit: 'Hit rate cap after subsidy (%)',
+    minMargin: 'Minimum gross margin (%)',
+    usage: {
+      rule: 'Cache rule',
+      status: 'Attribution check',
+      statuses: {
+        valid: 'Valid breakdown',
+        missing: 'Not reported',
+        invalid: 'Invalid breakdown',
+        input_mismatch: 'Input totals differ',
+        cached_mismatch: 'Itemized cache below upstream total'
+      },
+      instructions: 'Instructions · Input / Cached',
+      billed: 'Cache reads billed to user',
+      upstream: 'Upstream cache reads',
+      subsidyTokens: 'Subsidized tokens',
+      savings: 'Customer savings',
+      cost: 'Upstream cost incl. rate',
+      margin: 'Gross margin'
+    },
     hint: 'Select upstream models after mapping. An empty list disables optimization. For plain chats without instructions, a built-in Codex template can replace upstream defaults. Sync only refreshes the options.',
     unsaved: 'Save account changes before testing the current configuration.',
     route: 'Requested model → Upstream model',
@@ -66,6 +89,7 @@ export default {
     arm: { off: 'Off', on: 'On', saved: 'Saved' },
     rule: {
       unchanged: 'Unchanged',
+      continuation: 'Added short instruction on continuation',
       move_template: 'Moved template',
       reuse_developer: 'Added short instruction',
       fill_template: 'Added template and short instruction',

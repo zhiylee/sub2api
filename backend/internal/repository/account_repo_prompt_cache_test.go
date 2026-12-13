@@ -16,13 +16,19 @@ import (
 func TestOpenAIPromptCacheModelsInSchedulerMetadata(t *testing.T) {
 	account := service.Account{
 		Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
-		Extra: map[string]any{"openai_prompt_cache_models": []string{"gpt-6.3-astra", "alias"}},
+		Extra: map[string]any{
+			"openai_prompt_cache_models":           []string{"gpt-6.3-astra", "alias"},
+			service.OpenAIUpstreamFreeFastExtraKey: true,
+			service.OpenAICacheSubsidyExtraKey:     map[string]any{"gpt-6.3-astra": map[string]any{"limit_percent": 91.0, "min_margin_percent": 15.0}},
+		},
 	}
 	data, err := json.Marshal(buildSchedulerMetadataAccount(account))
 	require.NoError(t, err)
 	var restored service.Account
 	require.NoError(t, json.Unmarshal(data, &restored))
 	require.Equal(t, []any{"gpt-6.3-astra", "alias"}, restored.Extra["openai_prompt_cache_models"])
+	require.Equal(t, true, restored.Extra[service.OpenAIUpstreamFreeFastExtraKey])
+	require.Equal(t, account.Extra[service.OpenAICacheSubsidyExtraKey], restored.Extra[service.OpenAICacheSubsidyExtraKey])
 }
 
 func TestUpdateOpenAIPromptCacheModels(t *testing.T) {

@@ -91,7 +91,8 @@ func inspectPromptCacheModel(account *Account, requested string) (promptCachePro
 	// saving and keep the baseline usable across an optimization toggle.
 	info.BaselineKey = promptCacheProbeDigest(account.ID, account.Credentials, account.ProxyID, upstreamModelsProxyURL(account),
 		account.IsOpenAIPassthroughEnabled(), account.GetHeaderOverrides(), requested, final, template, openAIPromptCacheInstructions)
-	info.Version = promptCacheProbeDigest(info.BaselineKey, openAIPromptCacheModels(account))
+	// 移除优化模型会清除补贴。若其他管理员刚修改了补贴，旧诊断页必须重新读取后再保存。
+	info.Version = promptCacheProbeDigest(info.BaselineKey, openAIPromptCacheModels(account), account.Extra[OpenAICacheSubsidyExtraKey])
 	return info, nil
 }
 
@@ -284,47 +285,28 @@ func readPromptCacheProbeStream(body io.Reader, model string, row *promptCachePr
 
 func (row *promptCacheProbeRound) readUsage(usage gjson.Result) {
 	count := func(n gjson.Result) *int64 {
-		if n.Type != gjson.Number || n.Int() < 0 || n.Float() != float64(n.Int()) {
-			return nil
+		if value, ok := openAICacheTokenCount(n); ok {
+			return new(int64(value))
 		}
-		value := n.Int()
-		return &value
+		return nil
 	}
 	row.Input = count(usage.Get("input_tokens"))
 	row.Output = count(usage.Get("output_tokens"))
 	row.Cached = count(usage.Get("input_tokens_details.cached_tokens"))
-
-	// 只有分项覆盖全部输入时才能与上游报告的缓存总量对照。不要回传分项标识或内容。
-	attribution := usage.Get("attribution")
-	var input, cached int64
-	seen, complete := false, row.Input != nil
-	for _, group := range []string{"items", "request_fields"} {
-		parts := attribution.Get(group)
-		if !parts.Exists() {
-			continue
-		}
-		if !parts.IsObject() && !(group == "items" && parts.IsArray()) {
-			complete = false
-			continue
-		}
-		parts.ForEach(func(key, part gjson.Result) bool {
-			seen = true
-			item := promptCacheUsageItem{Input: count(part.Get("input_tokens")), Cached: count(part.Get("cached_tokens"))}
-			if group == "items" && part.IsObject() {
-				row.Items = append(row.Items, item)
-			} else if group == "request_fields" && key.Str == "instructions" {
-				row.Instructions, row.CachedInstructions = item.Input, item.Cached
-			}
-			if !complete || item.Input == nil || item.Cached == nil || *item.Cached > *item.Input || *item.Input > *row.Input-input {
-				complete = false
-			} else {
-				input += *item.Input
-				cached += *item.Cached
-			}
-			return true
-		})
+	// 诊断和计费共用分项校验。实测保留每项数字，不向管理端发送上游标识或内容。
+	a := parseOpenAICacheAttribution(usage)
+	if a.AttributedCachedTokens != nil {
+		row.AttributedCached = new(int64(*a.AttributedCachedTokens))
 	}
-	if seen && complete && input == *row.Input {
-		row.AttributedCached = &cached
-	}
+	instructions := usage.Get("attribution.request_fields.instructions")
+	row.Instructions = count(instructions.Get("input_tokens"))
+	row.CachedInstructions = count(instructions.Get("cached_tokens"))
+	usage.Get("attribution.items").ForEach(func(_, part gjson.Result) bool {
+		if part.IsObject() {
+			row.Items = append(row.Items, promptCacheUsageItem{
+				Input: count(part.Get("input_tokens")), Cached: count(part.Get("cached_tokens")),
+			})
+		}
+		return true
+	})
 }

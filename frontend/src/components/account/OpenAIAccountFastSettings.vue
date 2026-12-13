@@ -35,6 +35,7 @@ const { t } = useI18n()
       />
     </div>
     <p class="input-hint">{{ t('admin.accounts.openaiFast.inheritHint') }}</p>
+    <slot />
     <div class="flex items-center justify-between gap-4">
       <div>
         <label class="input-label mb-0">{{ t('admin.accounts.openaiFast.forceUltrafast') }}</label>

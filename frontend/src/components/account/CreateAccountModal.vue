@@ -3437,6 +3437,12 @@
         </p>
       </div>
 
+      <OpenAIUpstreamFreeFast
+        v-if="form.platform === 'openai' && accountCategory === 'apikey'"
+        v-model="openAIUpstreamFreeFast"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      />
+
       <!-- OpenAI 自动透传开关（OAuth/API Key） -->
       <div
         v-if="form.platform === 'openai'"
@@ -3859,6 +3865,7 @@
         <OpenAIPromptCacheSettings
           v-if="openAITextGenerationCapabilityEnabled && openAIResponsesMode !== 'force_chat_completions'"
           v-model="openAIPromptCacheModels"
+          v-model:subsidies="openAICacheSubsidies"
           :candidates="[...allowedModels, ...modelMappings.map(m => m.to.trim())]"
           :sync-credentials="syncPreviewCredentials"
         />
@@ -4414,7 +4421,8 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import { applyOpenAIAlphaSearchSetting } from './openAIAlphaSearch'
 import OpenAIPromptCacheSettings from './OpenAIPromptCacheSettings.vue'
-import { applyPromptCacheModels } from './openAIPromptCache'
+import { applyPromptCacheModels, type CacheSubsidies } from './openAIPromptCache'
+import OpenAIUpstreamFreeFast from './OpenAIUpstreamFreeFast.vue'
 import { applyOpenAIEndpointCapabilities } from './openAIEndpointCapabilities'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
@@ -5049,6 +5057,8 @@ const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 const openAIAlphaSearchEnabled = ref(true)
 const openAIPromptCacheModels = ref<string[]>([])
+const openAICacheSubsidies = ref<CacheSubsidies>({})
+const openAIUpstreamFreeFast = ref(false)
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
@@ -5541,6 +5551,7 @@ watch(
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIAlphaSearchEnabled.value = true
       openAIPromptCacheModels.value = []
+      openAICacheSubsidies.value = {}
       openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       codexCLIOnlyEnabled.value = false
@@ -5581,6 +5592,7 @@ watch(
     }
     if (platform !== 'openai' || category !== 'apikey') {
       openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
+      openAIUpstreamFreeFast.value = false
     }
     if (platform !== 'anthropic' || category !== 'apikey') {
       anthropicPassthroughEnabled.value = false
@@ -6019,6 +6031,8 @@ const resetForm = () => {
   openAIResponsesMode.value = 'auto'
   openAIAlphaSearchEnabled.value = true
   openAIPromptCacheModels.value = []
+  openAICacheSubsidies.value = {}
+  openAIUpstreamFreeFast.value = false
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
@@ -6090,8 +6104,9 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   const extra: Record<string, unknown> = { ...(base || {}) }
   if (accountCategory.value === 'apikey') {
     applyOpenAIAlphaSearchSetting(extra, openAIAlphaSearchEnabled.value)
+    if (openAIUpstreamFreeFast.value) extra.openai_upstream_free_fast = true
     if (openAITextGenerationCapabilityEnabled.value && openAIResponsesMode.value !== 'force_chat_completions') {
-      applyPromptCacheModels(extra, openAIPromptCacheModels.value)
+      applyPromptCacheModels(extra, openAIPromptCacheModels.value, openAICacheSubsidies.value)
     }
   }
   if (accountCategory.value === 'oauth-based') {

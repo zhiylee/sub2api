@@ -55,5 +55,6 @@ func (s *AccountTestService) UpdateOpenAIPromptCacheModel(ctx context.Context, i
 	if err != nil {
 		return nil, err
 	}
-	return &OpenAIPromptCacheSettings{Models: models, Version: promptCacheProbeDigest(info.BaselineKey, models), UpdatedAt: updated}, nil
+	subsidies := OpenAIPromptCacheModelUpdates(account, models)[OpenAICacheSubsidyExtraKey]
+	return &OpenAIPromptCacheSettings{Models: models, Version: promptCacheProbeDigest(info.BaselineKey, models, subsidies), UpdatedAt: updated}, nil
 }

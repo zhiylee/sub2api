@@ -20,8 +20,16 @@ type openAIWSPromptCache struct {
 type openAIWSPromptCacheTurn struct {
 	original    []byte
 	model       string
+	rule        string
 	confirmedID string
 	inFlight    bool
+}
+
+func (cache *openAIWSPromptCache) rule() string {
+	if turn := cache.turn.Load(); turn != nil {
+		return turn.rule
+	}
+	return ""
 }
 
 func (cache *openAIWSPromptCache) prepare(c *gin.Context, account *Account, model string, body, original []byte) []byte {
@@ -52,9 +60,10 @@ func (cache *openAIWSPromptCache) prepare(c *gin.Context, account *Account, mode
 			if err != nil {
 				return body
 			}
+			rule = "continuation"
 		}
 	}
-	cache.turn.Store(&openAIWSPromptCacheTurn{model: model, original: original, confirmedID: confirmedID, inFlight: true})
+	cache.turn.Store(&openAIWSPromptCacheTurn{model: model, rule: rule, original: original, confirmedID: confirmedID, inFlight: true})
 	return out
 }
 
@@ -78,25 +87,25 @@ func (cache *openAIWSPromptCache) restore(event []byte) []byte {
 
 // HTTP bridge 每轮重新提交完整输入。只在本地确实重建了历史时按完整请求处理，
 // 不把用来路由到原账号的首轮 previous_response_id 当作已知的历史。
-func prepareOpenAIWSBridgePromptCache(c *gin.Context, account *Account, body, original []byte, incomplete bool, write func([]byte) error) ([]byte, func([]byte) error) {
+func prepareOpenAIWSBridgePromptCache(c *gin.Context, account *Account, body, original []byte, incomplete bool, write func([]byte) error) ([]byte, func([]byte) error, string) {
 	if incomplete || account.Extra[openAIPromptCacheModelsKey] == nil {
-		return body, write
+		return body, write, ""
 	}
 	model := openAIWSPayloadStringFromRaw(body, "model")
 	if !openAIPromptCacheEnabled(account, model) || isExplicitOpenAICompactRequest(c, body) {
-		return body, write
+		return body, write, ""
 	}
 	full, _, err := dropPreviousResponseIDFromRawPayload(body)
 	if err != nil {
-		return body, write
+		return body, write, ""
 	}
 	out, rule := applyOpenAIPromptCache(account, model, full)
 	if rule == "" {
-		return body, write
+		return body, write, ""
 	}
 	return out, func(event []byte) error {
 		return write(restoreOpenAIPromptCacheEvent(event, original))
-	}
+	}, rule
 }
 
 // HTTP → WS 的 payload 为每次重试单独建立的浅拷贝，预热和实际生成共用同一份前缀。
@@ -117,5 +126,8 @@ func prepareOpenAIHTTPWSPromptCache(c *gin.Context, account *Account, model stri
 	}
 	payload["instructions"] = openAIPromptCacheInstructions
 	payload["input"] = json.RawMessage(gjson.GetBytes(out, "input").Raw)
+	if b := httpCacheBilling(c); b != nil {
+		b.rule = rule
+	}
 	return original
 }

@@ -30,7 +30,25 @@ func wsPromptCacheAccount(mode string) *Account {
 }
 
 func wsPromptCacheEcho(id int) string {
-	return fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_%d","model":"gpt-6.3-astra","status":"completed","instructions":%q,"input":[{"role":"developer","content":"injected"}],"output":[],"usage":{"input_tokens":55,"output_tokens":1}}}`, id, openAIPromptCacheInstructions)
+	const usage = `{"input_tokens":100,"output_tokens":1,"input_tokens_details":{"cached_tokens":25},"attribution":{"items":[{"input_tokens":80,"cached_tokens":80},{"input_tokens":20,"cached_tokens":15}]}}`
+	kind := "response.completed"
+	if id == 2 {
+		kind = "response.done"
+	}
+	return fmt.Sprintf(`{"type":%q,"response":{"id":"resp_%d","model":"gpt-6.3-astra","status":"completed","instructions":%q,"input":[{"role":"developer","content":"injected"}],"output":[],"usage":%s}}`, kind, id, openAIPromptCacheInstructions, usage)
+}
+
+func setupWSPromptCachePricing(svc *OpenAIGatewayService, account *Account, subsidy bool) {
+	svc.cfg.Default.RateMultiplier = 1
+	svc.billingService = NewBillingService(svc.cfg, &PricingService{pricingData: map[string]*LiteLLMModelPricing{
+		wsPromptCacheModel: {InputCostPerToken: 5e-6, CacheReadInputTokenCost: 0.5e-6, OutputCostPerToken: 20e-6},
+	}})
+	account.RateMultiplier = new(0.05)
+	if subsidy {
+		account.Extra[OpenAICacheSubsidyExtraKey] = map[string]any{
+			wsPromptCacheModel: map[string]any{"limit_percent": 91, "min_margin_percent": 15},
+		}
+	}
 }
 
 func TestOpenAIWSPromptCacheContinuation(t *testing.T) {
@@ -60,8 +78,16 @@ func TestOpenAIWSPromptCacheContinuation(t *testing.T) {
 }
 
 func TestOpenAIWSPromptCacheIngress(t *testing.T) {
-	for _, mode := range []string{OpenAIWSIngressModeCtxPool, OpenAIWSIngressModePassthrough, OpenAIWSIngressModeHTTPBridge} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		subsidy bool
+	}{
+		{OpenAIWSIngressModeCtxPool, false}, {OpenAIWSIngressModeCtxPool, true},
+		{OpenAIWSIngressModePassthrough, false}, {OpenAIWSIngressModePassthrough, true},
+		{OpenAIWSIngressModeHTTPBridge, false}, {OpenAIWSIngressModeHTTPBridge, true},
+	} {
+		mode := tc.mode
+		t.Run(fmt.Sprintf("%s/subsidy_%t", mode, tc.subsidy), func(t *testing.T) {
 			account := wsPromptCacheAccount(mode)
 			cfg := passthroughLifecycleConfig()
 			cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 1
@@ -72,6 +98,7 @@ func TestOpenAIWSPromptCacheIngress(t *testing.T) {
 			staged := newStagedPassthroughConn()
 			svc := newPassthroughLifecycleService(cfg, staged)
 			svc.httpUpstream = httpCapture
+			setupWSPromptCachePricing(svc, account, tc.subsidy)
 			svc.openaiWSPool = newOpenAIWSConnPool(cfg)
 			defer svc.openaiWSPool.Close()
 			svc.openaiWSPool.setClientDialerForTest(&openAIWSCaptureDialer{conn: captured})
@@ -85,7 +112,15 @@ func TestOpenAIWSPromptCacheIngress(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			server, result := startPassthroughLifecycleServer(t, ctx, svc, account)
+			var turns []*OpenAIForwardResult
+			server, result := startPassthroughLifecycleServerWithHooks(t, ctx, svc, account, func(*gin.Context) *OpenAIWSIngressHooks {
+				return &OpenAIWSIngressHooks{
+					CacheBilling: func(turn int, result *OpenAIForwardResult) *OpenAIRecordUsageInput {
+						return &OpenAIRecordUsageInput{Account: account, APIKey: &APIKey{ID: 1}, User: &User{ID: 2}, Result: result}
+					},
+					AfterTurn: func(turn int, result *OpenAIForwardResult, err error) { turns = append(turns, result) },
+				}
+			})
 			defer server.Close()
 			client := dialPassthroughLifecycleClientWithPayload(t, server, wsPromptCacheFirst)
 			defer func() { _ = client.CloseNow() }()
@@ -102,6 +137,13 @@ func TestOpenAIWSPromptCacheIngress(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, "null", gjson.GetBytes(event, "response.instructions").Raw, string(event))
 				require.JSONEq(t, gjson.Get(raw, "input").Raw, gjson.GetBytes(event, "response.input").Raw)
+				usage := gjson.GetBytes(event, "response.usage")
+				if tc.subsidy {
+					require.Equal(t, int64(80), usage.Get("input_tokens_details.cached_tokens").Int(), string(event))
+					require.Equal(t, "0", usage.Get("attribution.items.1.cached_tokens").Raw)
+				} else {
+					require.JSONEq(t, gjson.Get(wsPromptCacheEcho(i+1), "response.usage").Raw, usage.Raw)
+				}
 			}
 			require.NoError(t, client.Close(coderws.StatusNormalClosure, "done"))
 			select {
@@ -109,6 +151,27 @@ func TestOpenAIWSPromptCacheIngress(t *testing.T) {
 				require.NoError(t, err)
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
+			}
+			require.Len(t, turns, 2)
+			for i, result := range turns {
+				require.NotNil(t, result)
+				require.NotNil(t, result.cacheDecision)
+				details := result.cacheDecision.details
+				rule := "fill_template"
+				if i == 1 && mode != OpenAIWSIngressModeHTTPBridge {
+					rule = "continuation"
+				}
+				require.Equal(t, rule, details.PromptCacheRule)
+				require.Equal(t, 25, details.UpstreamCacheReadTokens)
+				require.Equal(t, 95, *details.AttributedCachedTokens)
+				if tc.subsidy {
+					require.Equal(t, 80, result.Usage.CacheReadInputTokens)
+					require.Equal(t, 55, details.CacheSubsidyTokens)
+					require.NotNil(t, result.cacheDecision.price)
+				} else {
+					require.Equal(t, 25, result.Usage.CacheReadInputTokens)
+					require.Zero(t, details.CacheSubsidyTokens)
+				}
 			}
 			switch mode {
 			case OpenAIWSIngressModeHTTPBridge:
@@ -145,13 +208,19 @@ func TestOpenAIWSPromptCacheHTTPForward(t *testing.T) {
 			cfg := newOpenAIWSV2TestConfig()
 			captured := &openAIWSCaptureConn{events: [][]byte{[]byte(wsPromptCacheEcho(1))}}
 			svc := newPassthroughLifecycleService(cfg, nil)
+			setupWSPromptCachePricing(svc, account, true)
+			BeginOpenAICacheBilling(c, t.Context(), account, &APIKey{ID: 1, User: &User{ID: 2}}, ChannelUsageFields{}, time.Now())
 			svc.openaiWSPool = newOpenAIWSConnPool(cfg)
 			defer svc.openaiWSPool.Close()
 			svc.openaiWSPool.setClientDialerForTest(&openAIWSCaptureDialer{conn: captured})
 			result, err := svc.Forward(context.Background(), c, account, []byte(fmt.Sprintf(`{"model":"gpt-6.3-astra","input":"one","previous_response_id":null,"stream":%t}`, stream)))
 			require.NoError(t, err)
 			require.True(t, result.OpenAIWSMode)
-			require.Equal(t, 55, result.Usage.InputTokens)
+			require.Equal(t, 100, result.Usage.InputTokens)
+			require.Equal(t, 80, result.Usage.CacheReadInputTokens)
+			require.NotNil(t, result.cacheDecision)
+			require.Equal(t, "fill_template", result.cacheDecision.details.PromptCacheRule)
+			require.Contains(t, rec.Body.String(), `"input_tokens_details":{"cached_tokens":80}`)
 			require.Equal(t, openAIPromptCacheInstructions, captured.lastWrite["instructions"])
 			require.Equal(t, "developer", gjson.GetBytes(payloadAsJSONBytes(captured.lastWrite), "input.0.role").Str)
 			require.Contains(t, rec.Body.String(), `"input":"one"`)
