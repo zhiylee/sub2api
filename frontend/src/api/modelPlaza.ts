@@ -83,10 +83,19 @@ export interface ModelPlazaGroup {
   models: PlazaModel[]
 }
 
+export const PLAZA_CALCULATOR_MAX_MODELS = 4
+
+export interface PlazaCalculatorConfig {
+  recommended_models: string[]
+  /** 平台 → 推荐分组 ID。广场端只返回当前用户可见的推荐项。 */
+  default_groups: Record<string, number>
+}
+
 export interface ModelPlazaResponse {
   /** 管理员配置的全局价格说明（Markdown）。 */
   description: string
   groups: ModelPlazaGroup[]
+  calculator?: PlazaCalculatorConfig
 }
 
 /** 获取模型广场数据。开关未启用时后端返回 404。 */

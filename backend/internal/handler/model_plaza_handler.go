@@ -103,8 +103,9 @@ type modelPlazaGroup struct {
 
 // modelPlazaResponse 广场页响应。
 type modelPlazaResponse struct {
-	Description string            `json:"description"`
-	Groups      []modelPlazaGroup `json:"groups"`
+	Description string                               `json:"description"`
+	Groups      []modelPlazaGroup                    `json:"groups"`
+	Calculator  service.ModelPlazaCalculatorSettings `json:"calculator"`
 }
 
 // Get 返回模型广场数据。
@@ -160,7 +161,31 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 	response.Success(c, modelPlazaResponse{
 		Description: rt.Description,
 		Groups:      out,
+		Calculator:  rt.Calculator.ForVisibleGroups(visible),
 	})
+}
+
+// GetAdminOptions 仅挂在管理端设置路由，广场关闭时仍可配置计算器。
+func (h *ModelPlazaHandler) GetAdminOptions(c *gin.Context) {
+	groups, err := h.plazaService.ListGroups(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	type groupOption struct {
+		ID       int64    `json:"id"`
+		Name     string   `json:"name"`
+		Platform string   `json:"platform"`
+		Models   []string `json:"models"`
+	}
+	options := make([]groupOption, 0, len(groups))
+	for i := range groups {
+		g := &groups[i]
+		if models := g.CalculatorModels(); len(models) > 0 {
+			options = append(options, groupOption{ID: g.ID, Name: g.Name, Platform: g.Platform, Models: models})
+		}
+	}
+	response.Success(c, gin.H{"groups": options})
 }
 
 // filterPlazaVisibleGroups 按登录态裁剪分组可见性。

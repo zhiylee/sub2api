@@ -24,6 +24,12 @@ export function formatScaled(value: number | null, scale: number, minFractionDig
 }
 
 import type { UserPricingInterval } from '@/api/channels'
+import type { PlazaModel } from '@/api/modelPlaza'
+
+/** 广场展示的 Token 倍率只取一项，个人专属倍率优先于分组模型倍率。 */
+export function plazaTokenRate(model: PlazaModel, groupRate: number, userRate?: number | null): number {
+  return userRate ?? model.group_rate_multiplier ?? groupRate
+}
 
 type TokenPrices = Pick<UserPricingInterval, 'input_price' | 'output_price' | 'cache_write_price' | 'cache_write_1h_price' | 'cache_write_12h_price' | 'cache_read_price'>
 
