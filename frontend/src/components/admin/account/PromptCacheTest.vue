@@ -18,15 +18,19 @@
       </select>
     </label>
     <p v-if="settings && !settings.has_template" class="input-hint">{{ t('admin.promptCache.synthetic') }}</p>
-    <div class="flex flex-wrap gap-2">
-      <button type="button" class="btn btn-primary" :disabled="!settings || busy" data-testid="cache-compare" @click="run('compare')">
-        <Icon name="play" size="sm" /> {{ t('admin.promptCache.compare') }}
-      </button>
-      <button type="button" class="btn btn-secondary" :disabled="!settings || busy" data-testid="cache-saved" @click="run('saved')">
-        <Icon name="refresh" size="sm" /> {{ t('admin.promptCache.retest') }}
-      </button>
-      <button v-if="active && active !== 'inspect'" type="button" class="btn btn-secondary" data-testid="cache-stop" @click="stop">
-        <Icon name="x" size="sm" /> {{ t('admin.promptCache.stop') }}
+    <div class="grid grid-cols-2 gap-2 lg:grid-cols-4">
+      <button
+        v-for="action in testActions"
+        :key="action"
+        type="button"
+        class="btn px-2"
+        :class="action === 'compare' ? 'btn-primary' : 'btn-secondary'"
+        :disabled="!settings || busy"
+        :data-testid="'cache-' + action"
+        @click="run(action)"
+      >
+        <Icon :name="action === 'saved' ? 'refresh' : 'play'" size="sm" class="hidden sm:inline-block" />
+        {{ t('admin.promptCache.run.' + action) }}
       </button>
     </div>
     <p class="input-hint">{{ t('admin.promptCache.billable') }}</p>
@@ -42,32 +46,43 @@
     <div v-if="result" class="space-y-3 border-t border-gray-200 pt-3 dark:border-dark-600">
       <div class="flex flex-wrap items-baseline justify-between gap-1" aria-live="polite">
         <strong>
-          {{ t(result.action === 'compare' ? 'admin.promptCache.comparison' : 'admin.promptCache.applied') }}
+          {{ t('admin.promptCache.result.' + result.action) }}
           · {{ result.rows.length }} / {{ result.action === 'compare' ? 6 : 3 }}
         </strong>
-        <span class="text-xs text-gray-500 dark:text-gray-400">{{ result.time }}</span>
+        <button v-if="active && active !== 'inspect'" type="button" class="btn btn-secondary btn-sm" data-testid="cache-stop" @click="stop">
+          <Icon name="x" size="sm" /> {{ t('admin.promptCache.stop') }}
+        </button>
+        <span v-else class="text-xs text-gray-500 dark:text-gray-400">{{ result.time }}</span>
       </div>
       <p v-if="result.stopped" role="status">{{ t('admin.promptCache.stopped') }}</p>
       <template v-if="result.complete">
-        <template v-if="summary">
-          <div class="grid gap-3 rounded-lg bg-gray-50 p-3 tabular-nums dark:bg-dark-700 sm:grid-cols-3">
+        <p v-if="!summary">{{ t('admin.promptCache.incomplete') }}</p>
+        <p v-else-if="scenario === 'dynamic'">{{ t('admin.promptCache.dynamicHint') }}</p>
+        <template v-else>
+          <div class="grid gap-3 rounded-lg bg-gray-50 p-3 tabular-nums dark:bg-dark-700 sm:grid-cols-3" data-testid="cache-summary">
             <div v-for="metric in metrics" :key="metric">
               <div class="text-xs">{{ t('admin.promptCache.' + metric) }} · {{ t('admin.promptCache.warm') }}</div>
-              <div class="text-lg font-semibold">{{ format(summary[metric].start) }} → {{ format(summary[metric].end) }}</div>
-              <span :class="summary[metric].delta < 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-600 dark:text-gray-300'">
-                {{ signed(summary[metric].delta) }} token
-                <template v-if="summary[metric].percent != null"> ({{ signed(summary[metric].percent!) }}%)</template>
+              <div class="text-lg font-semibold">
+                <template v-if="summary.comparison">{{ format(summary.comparison[metric].start) }} →</template>
+                {{ format(summary.current[metric]) }}
+              </div>
+              <span v-if="summary.comparison" :class="summary.comparison[metric].delta < 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-600 dark:text-gray-300'">
+                {{ signed(summary.comparison[metric].delta) }} token
+                <template v-if="summary.comparison[metric].percent != null"> ({{ signed(summary.comparison[metric].percent!) }}%)</template>
               </span>
             </div>
             <div>
               <div class="text-xs">{{ t('admin.promptCache.share') }}</div>
-              <div class="text-lg font-semibold">{{ ratio(summary.share.start) }} → {{ ratio(summary.share.end) }}</div>
+              <div class="text-lg font-semibold">
+                <template v-if="summary.comparison">{{ ratio(summary.comparison.share) }} →</template>
+                {{ ratio(summary.current.share) }}
+              </div>
             </div>
           </div>
-          <p>{{ t('admin.promptCache.' + summary.verdict) }}</p>
+          <p role="status">{{ t('admin.promptCache.' + summary.verdict) }}</p>
           <p v-if="result.action === 'saved' && baseline" class="input-hint">{{ t('admin.promptCache.baseline', { time: baseline.time }) }}</p>
+          <p v-else-if="result.action === 'saved'" class="input-hint">{{ t('admin.promptCache.noBaseline') }}</p>
         </template>
-        <p v-else>{{ t('admin.promptCache.' + resultHint) }}</p>
       </template>
       <PromptCacheRows :rows="result.rows" />
       <details v-if="result.action === 'saved' && baseline" class="space-y-2" data-testid="cache-history">
@@ -109,16 +124,17 @@ import type { Account } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { saveCacheModel, streamCacheTest, type CacheAction, type CacheRound, type CacheScenario, type CacheSettings } from '@/api/admin/promptCache'
-import { compareWarmRounds, validRounds } from './promptCacheMetrics'
+import { summarizeWarmRounds } from './promptCacheMetrics'
 import PromptCacheRows from './PromptCacheRows.vue'
 
 const props = defineProps<{ account: Account; model: string }>()
 const emit = defineEmits<{ busy: [busy: boolean]; updated: [account: Account] }>()
 const { t, locale } = useI18n()
-const scenarios: CacheScenario[] = ['missing', 'dev', 'top', 'dynamic']
+const scenarios: CacheScenario[] = ['dev', 'missing', 'top', 'dynamic']
 const requiresTemplate = (id: CacheScenario) => id === 'missing' || id === 'top'
 const metrics = ['fresh', 'total'] as const
-const scenario = ref<CacheScenario>('missing')
+const testActions = ['compare', 'saved', 'off', 'on'] as const
+const scenario = ref<CacheScenario>('dev')
 const settings = ref<CacheSettings>()
 const active = ref<CacheAction>()
 const error = ref('')
@@ -127,7 +143,7 @@ const saving = ref(false)
 const confirming = ref(false)
 const busy = computed(() => !!active.value || saving.value)
 const result = ref<{
-  action: 'compare' | 'saved'
+  action: Exclude<CacheAction, 'inspect'>
   time: string
   rows: CacheRound[]
   complete: boolean
@@ -138,15 +154,14 @@ let controller: AbortController | undefined
 const format = (n?: number | null) => n == null ? t('common.unknown') : n.toLocaleString(locale.value, { maximumFractionDigits: 1 })
 const signed = (n: number) => (n > 0 ? '+' : '') + format(n)
 const ratio = (n: number | null) => n == null ? t('common.unknown') : format(n) + '%'
-const candidate = computed(() => result.value?.rows.filter(row => row.arm !== 'off') || [])
 const summary = computed(() => {
-  if (!result.value?.complete || scenario.value === 'dynamic' || !baseline.value) return
-  return compareWarmRounds(baseline.value.rows.filter(row => row.arm === 'off'), candidate.value)
-})
-const resultHint = computed(() => {
-  if (!validRounds(candidate.value)) return 'incomplete'
-  if (scenario.value === 'dynamic') return 'dynamicHint'
-  return result.value?.action === 'saved' ? 'noBaseline' : 'incomplete'
+  if (!result.value?.complete) return
+  const { action, rows } = result.value
+  if (action === 'compare') {
+    return summarizeWarmRounds(rows.filter(row => row.arm === 'on'), rows.filter(row => row.arm === 'off'))
+  }
+  const before = action === 'saved' ? baseline.value?.rows.filter(row => row.arm === 'off') : undefined
+  return summarizeWarmRounds(rows.filter(row => row.arm === action), before)
 })
 
 watch(busy, value => emit('busy', value), { flush: 'sync' })
@@ -190,8 +205,7 @@ async function run(action: CacheAction) {
       } else if (event.type === 'test_complete' && started && event.success) {
         if (action !== 'inspect' && result.value) {
           result.value.complete = true
-          const rows = result.value.rows.filter(row => row.arm === 'off')
-          if (action === 'compare' && validRounds(rows) && validRounds(candidate.value)) {
+          if (action === 'compare' && summary.value) {
             baseline.value = { rows: result.value.rows, time: result.value.time, key: settings.value!.baseline_key }
           }
         }

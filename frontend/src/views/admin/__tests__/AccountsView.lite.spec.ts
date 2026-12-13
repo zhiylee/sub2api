@@ -95,7 +95,7 @@ const EditAccountModalStub = defineComponent({
 })
 
 const AccountTestModalStub = defineComponent({
-  props: { show: Boolean, account: { type: Object, default: null } },
+  props: { show: Boolean, account: { type: Object, default: null }, initialCacheTest: Boolean },
   template: '<div data-test="test-account">{{ show ? account?.name : "" }}</div>'
 })
 
@@ -402,6 +402,7 @@ describe('admin AccountsView lite account list', () => {
     const trigger = wrapper.findAll('button').find(button => button.text() === 'common.more')!
     await trigger.trigger('click')
     const menu = new DOMWrapper(document.body.querySelector('.action-menu-content')!)
+    expect(menu.text()).not.toContain('admin.promptCache.title')
     menu.element.dispatchEvent(new Event('scroll'))
     await flushPromises()
     expect(wrapper.findComponent(AccountActionMenu).props('show')).toBe(true)
@@ -413,6 +414,32 @@ describe('admin AccountsView lite account list', () => {
     wrapper.getComponent(DataTableStub).element.dispatchEvent(new Event('scroll'))
     await flushPromises()
     expect(wrapper.findComponent(AccountActionMenu).props('show')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('opens cache diagnostics below the connection test and keeps the normal test independent', async () => {
+    const row = { ...listRow, type: 'apikey' }
+    listAccounts.mockResolvedValueOnce({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
+    getById.mockResolvedValue({ ...fullAccount, type: 'apikey' })
+    const wrapper = mountView(false)
+    await flushPromises()
+
+    const trigger = wrapper.findAll('button').find(button => button.text() === 'common.more')!
+    const buttons = () => new DOMWrapper(document.body.querySelector('.action-menu-content')!).findAll('button')
+    await trigger.trigger('click')
+    expect(buttons().slice(0, 2).map(button => button.text())).toEqual(['admin.accounts.testConnection', 'admin.promptCache.title'])
+    await buttons()[1].trigger('click')
+    await flushPromises()
+    expect(getById).toHaveBeenCalledWith(row.id)
+    expect(wrapper.getComponent(AccountActionMenu).props('show')).toBe(false)
+    const modal = wrapper.getComponent(AccountTestModalStub)
+    expect(modal.props()).toMatchObject({ show: true, initialCacheTest: true, account: { id: row.id } })
+
+    modal.vm.$emit('close')
+    await trigger.trigger('click')
+    await buttons()[0].trigger('click')
+    await flushPromises()
+    expect(modal.props()).toMatchObject({ show: true, initialCacheTest: false })
     wrapper.unmount()
   })
 

@@ -2,7 +2,7 @@ import { apiClient, buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
 
 export type CacheScenario = 'missing' | 'top' | 'dev' | 'dynamic'
-export type CacheAction = 'inspect' | 'compare' | 'saved'
+export type CacheAction = 'inspect' | 'compare' | CacheRound['arm']
 
 export interface CacheSettings {
   final_model: string
@@ -18,6 +18,7 @@ export interface CacheRound {
   turn: number
   input_tokens: number | null
   cached_tokens: number | null
+  attributed_cached_tokens?: number
   output_tokens: number | null
   instructions_tokens?: number
   instructions_cached_tokens?: number

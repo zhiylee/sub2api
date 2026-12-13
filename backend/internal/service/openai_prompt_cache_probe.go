@@ -44,6 +44,7 @@ type promptCacheProbeRound struct {
 	Rule               string                 `json:"rule"`
 	Input              *int64                 `json:"input_tokens"`
 	Cached             *int64                 `json:"cached_tokens"`
+	AttributedCached   *int64                 `json:"attributed_cached_tokens,omitempty"`
 	Output             *int64                 `json:"output_tokens"`
 	Instructions       *int64                 `json:"instructions_tokens,omitempty"`
 	CachedInstructions *int64                 `json:"instructions_cached_tokens,omitempty"`
@@ -150,8 +151,11 @@ func (s *AccountTestService) runPromptCacheProbe(c *gin.Context, account *Accoun
 	switch opts.Action {
 	case "saved":
 		arms = []arm{{"saved", uuid.NewString(), account}}
-	case "compare":
+	case "compare", "off", "on":
 		for _, name := range []string{"off", "on"} {
+			if opts.Action != "compare" && opts.Action != name {
+				continue
+			}
 			clone := *account
 			clone.Extra = make(map[string]any, len(account.Extra)+1)
 			maps.Copy(clone.Extra, account.Extra)
@@ -267,7 +271,18 @@ func readPromptCacheProbeStream(body io.Reader, model string, row *promptCachePr
 	if response.Get("status").String() != "completed" || openAIPromptCacheModelID(response.Get("model").String()) != openAIPromptCacheModelID(model) {
 		return errors.New("upstream response incomplete or model mismatch")
 	}
-	usage := response.Get("usage")
+	row.readUsage(response.Get("usage"))
+	if row.Input == nil || row.Output == nil || row.Cached == nil || *row.Cached > *row.Input {
+		return errors.New("missing or invalid token usage")
+	}
+	if strings.TrimSpace(extractOpenAIResponsesCompletedText(response.Value())) != "OK" {
+		return errors.New("unexpected model output")
+	}
+	row.OK = true
+	return nil
+}
+
+func (row *promptCacheProbeRound) readUsage(usage gjson.Result) {
 	count := func(n gjson.Result) *int64 {
 		if n.Type != gjson.Number || n.Int() < 0 || n.Float() != float64(n.Int()) {
 			return nil
@@ -278,21 +293,38 @@ func readPromptCacheProbeStream(body io.Reader, model string, row *promptCachePr
 	row.Input = count(usage.Get("input_tokens"))
 	row.Output = count(usage.Get("output_tokens"))
 	row.Cached = count(usage.Get("input_tokens_details.cached_tokens"))
-	row.Instructions = count(usage.Get("attribution.request_fields.instructions.input_tokens"))
-	row.CachedInstructions = count(usage.Get("attribution.request_fields.instructions.cached_tokens"))
-	// 只回传分项用量，不向浏览器转发上游返回的标识或内容。
-	usage.Get("attribution.items").ForEach(func(_, item gjson.Result) bool {
-		if item.IsObject() {
-			row.Items = append(row.Items, promptCacheUsageItem{Input: count(item.Get("input_tokens")), Cached: count(item.Get("cached_tokens"))})
+
+	// 只有分项覆盖全部输入时才能与上游报告的缓存总量对照。不要回传分项标识或内容。
+	attribution := usage.Get("attribution")
+	var input, cached int64
+	seen, complete := false, row.Input != nil
+	for _, group := range []string{"items", "request_fields"} {
+		parts := attribution.Get(group)
+		if !parts.Exists() {
+			continue
 		}
-		return true
-	})
-	if row.Input == nil || row.Output == nil || row.Cached == nil || *row.Cached > *row.Input {
-		return errors.New("missing or invalid token usage")
+		if !parts.IsObject() && !(group == "items" && parts.IsArray()) {
+			complete = false
+			continue
+		}
+		parts.ForEach(func(key, part gjson.Result) bool {
+			seen = true
+			item := promptCacheUsageItem{Input: count(part.Get("input_tokens")), Cached: count(part.Get("cached_tokens"))}
+			if group == "items" && part.IsObject() {
+				row.Items = append(row.Items, item)
+			} else if group == "request_fields" && key.Str == "instructions" {
+				row.Instructions, row.CachedInstructions = item.Input, item.Cached
+			}
+			if !complete || item.Input == nil || item.Cached == nil || *item.Cached > *item.Input || *item.Input > *row.Input-input {
+				complete = false
+			} else {
+				input += *item.Input
+				cached += *item.Cached
+			}
+			return true
+		})
 	}
-	if strings.TrimSpace(extractOpenAIResponsesCompletedText(response.Value())) != "OK" {
-		return errors.New("unexpected model output")
+	if seen && complete && input == *row.Input {
+		row.AttributedCached = &cached
 	}
-	row.OK = true
-	return nil
 }

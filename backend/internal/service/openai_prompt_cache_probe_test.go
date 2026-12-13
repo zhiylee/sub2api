@@ -110,6 +110,29 @@ func TestOpenAIPromptCacheProbeCompare(t *testing.T) {
 	require.NotEqual(t, sessions[0], sessions[1])
 }
 
+func TestOpenAIPromptCacheProbeSingleArm(t *testing.T) {
+	for _, tc := range []struct {
+		action, savedModel, rule string
+	}{
+		{"off", "gpt-6.3-astra", ""},
+		{"on", "other", "move_template"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			svc, account, upstream := newPromptCacheTest([]string{tc.savedModel})
+			result := testPromptCacheSSE(t.Context(), svc, tc.action, "top")
+			require.Contains(t, result, `"type":"test_complete"`)
+			require.Equal(t, 3, strings.Count(result, `"arm":"`+tc.action+`"`))
+			require.Equal(t, 3, strings.Count(result, `"rule":"`+tc.rule+`"`))
+			require.Len(t, upstream.bodies, 3)
+			for _, body := range upstream.bodies {
+				require.Equal(t, tc.action == "on", gjson.GetBytes(body, "instructions").Str == openAIPromptCacheInstructions)
+			}
+			require.Equal(t, []string{tc.savedModel}, openAIPromptCacheModels(account))
+			require.Equal(t, "keep", account.Extra["unrelated"])
+		})
+	}
+}
+
 func TestOpenAIPromptCacheProbePassthroughIgnoresStaleMapping(t *testing.T) {
 	svc, account, upstream := newPromptCacheTest([]string{"gpt-6.3-astra"})
 	account.Extra["openai_passthrough"] = true
@@ -190,7 +213,34 @@ func TestOpenAIPromptCacheProbeItemUsage(t *testing.T) {
 	upstream.responses[0].Body = io.NopCloser(strings.NewReader(sample + "\n\n"))
 	result := testPromptCacheSSE(t.Context(), svc, "saved", "missing")
 	require.Contains(t, result, `"items":[{"input_tokens":150,"cached_tokens":0},{"input_tokens":20,"cached_tokens":null}]`)
+	require.NotContains(t, result, "attributed_cached_tokens")
 	require.NotContains(t, result, "private-")
+}
+
+func TestOpenAIPromptCacheProbeAttribution(t *testing.T) {
+	for _, tc := range []struct{ name, parts, want string }{
+		{"all fields", `"items":{"private-id":{"input_tokens":3400,"cached_tokens":3328}},"request_fields":{"instructions":{"input_tokens":11,"cached_tokens":2},"private-field":{"input_tokens":89,"cached_tokens":50}}`, "3380"},
+		{"explicit zero", `"items":[{"input_tokens":3500,"cached_tokens":0}]`, "0"},
+		{"partial input", `"items":[{"input_tokens":3499,"cached_tokens":1}]`, ""},
+		{"missing cached", `"items":[{"input_tokens":3500}]`, ""},
+		{"missing input", `"items":[{"input_tokens":3500,"cached_tokens":1}],"request_fields":{"other":{"cached_tokens":0}}`, ""},
+		{"invalid cached", `"items":[{"input_tokens":3500,"cached_tokens":3501}]`, ""},
+		{"malformed part", `"items":[{"input_tokens":3500,"cached_tokens":1},null]`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, upstream := newPromptCacheTest(nil)
+			sample := strings.Replace(promptCacheCompleted, `"request_fields":{"instructions":{"input_tokens":11,"cached_tokens":0}}`, tc.parts, 1)
+			upstream.responses[0].Body = io.NopCloser(strings.NewReader(sample + "\n\n"))
+			result := testPromptCacheSSE(t.Context(), svc, "saved", "missing")
+			require.Contains(t, result, `"type":"test_complete"`)
+			require.NotContains(t, result, "private-")
+			if tc.want == "" {
+				require.NotContains(t, result, "attributed_cached_tokens")
+			} else {
+				require.Contains(t, result, `"attributed_cached_tokens":`+tc.want)
+			}
+		})
+	}
 }
 
 func TestOpenAIPromptCacheProbeStopsOnFailure(t *testing.T) {
