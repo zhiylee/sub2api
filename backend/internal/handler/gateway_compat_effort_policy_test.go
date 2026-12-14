@@ -27,11 +27,37 @@ import (
 func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
 	const input = `[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":"high"}}]`
 	const body = `{"model":"gpt-6.1-sol","input":` + input + `,"reasoning":{"effort":"medium"}}`
-	upstream := newAstraProCapturedUpstream(&http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"id":"resp_effort","model":"gpt-6.1-sol","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":1}}`)),
-	})
+	sent, usage := runOpenAIResponsesEffortRequest(t, body, "", openAIResponsesOKResponse("gpt-6.1-sol", 10, 1))
+	require.Equal(t, "medium", gjson.GetBytes(sent, "reasoning.effort").String())
+	require.JSONEq(t, input, gjson.GetBytes(sent, "input").Raw)
+	log := dto.UsageLogFromService(usage)
+	require.NotNil(t, log.ReasoningEffort)
+	require.Equal(t, "high", *log.ReasoningEffort)
+}
+
+func TestOpenAIResponsesUsageReportsPersistent(t *testing.T) {
+	const body = `{"model":"gpt-6.3-astra","stream":true,"input":"hello","reasoning":{"effort":"disabled"}}`
+	sent, usage := runOpenAIResponsesEffortRequest(t, body, "", openAIResponsesSSEOKResponse("gpt-6.3-astra"))
+	require.Equal(t, "disabled", gjson.GetBytes(sent, "reasoning.effort").String())
+	require.Equal(t, new("persistent"), usage.RequestedReasoningEffort)
+	require.Equal(t, new("persistent"), usage.ReasoningEffort)
+	require.Nil(t, dto.UsageLogFromServiceAdmin(usage).UpstreamReasoningEffort)
+}
+
+func TestOpenAIResponsesUsageReportsDowngradedPersistentUpdate(t *testing.T) {
+	const body = `{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`
+	sent, usage := runOpenAIResponsesEffortRequest(t, body, "high", openAIResponsesOKResponse("gpt-6.3-astra", 10, 1))
+	require.Equal(t, "low", gjson.GetBytes(sent, "reasoning.effort").String())
+	require.Equal(t, "high", gjson.GetBytes(sent, "input.1.reasoning.effort").String())
+	require.Equal(t, new("persistent"), dto.UsageLogFromService(usage).ReasoningEffort)
+	admin := dto.UsageLogFromServiceAdmin(usage)
+	require.Equal(t, new("persistent"), admin.ReasoningEffort)
+	require.Equal(t, new("high"), admin.UpstreamReasoningEffort)
+}
+
+func runOpenAIResponsesEffortRequest(t *testing.T, body, ceiling string, resp *http.Response) ([]byte, *service.UsageLog) {
+	t.Helper()
+	upstream := newAstraProCapturedUpstream(resp)
 	account := service.Account{
 		ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
 		Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"api_key": "test-key"},
@@ -48,17 +74,16 @@ func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
 	h := NewOpenAIGatewayHandler(gateway, service.NewConcurrencyService(nil), billing,
 		service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, cfg)
 	c, rec := newAstraProFailoverContext(t, body)
+	apiKey, ok := middleware.GetAPIKeyFromContext(c)
+	require.True(t, ok)
+	apiKey.Group.MaxReasoningEffort = ceiling
 	h.Responses(c)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	_, _, bodies := upstream.snapshot()
 	require.Len(t, bodies, 1)
-	require.Equal(t, "medium", gjson.GetBytes(bodies[0], "reasoning.effort").String())
-	require.JSONEq(t, input, gjson.GetBytes(bodies[0], "input").Raw)
 	require.Len(t, usageRepo.created, 1)
-	log := dto.UsageLogFromService(<-usageRepo.created)
-	require.NotNil(t, log.ReasoningEffort)
-	require.Equal(t, "high", *log.ReasoningEffort)
+	return bodies[0], <-usageRepo.created
 }
 
 type compatEffortPolicyUpstream struct {

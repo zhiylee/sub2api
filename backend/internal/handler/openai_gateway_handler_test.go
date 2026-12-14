@@ -1505,6 +1505,35 @@ func TestOpenAIResponsesWebSocket_PassthroughUsageLogPersistsUserAgentAndReasoni
 	require.True(t, got.log.OpenAIWSMode)
 }
 
+func TestOpenAIResponsesWebSocket_PersistentUsageFollowsTurnModel(t *testing.T) {
+	for _, mode := range []string{service.OpenAIWSIngressModeCtxPool, service.OpenAIWSIngressModePassthrough} {
+		t.Run(mode, func(t *testing.T) {
+			const first = `{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"disabled"}}`
+			uncapped := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{ingressMode: mode, firstPayload: first})
+			require.Equal(t, "disabled", gjson.GetBytes(uncapped.upstreamFirstPayload, "reasoning.effort").String())
+			require.Equal(t, testStringPtr("persistent"), uncapped.log.RequestedReasoningEffort)
+			require.Equal(t, testStringPtr("persistent"), uncapped.log.ReasoningEffort)
+
+			got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
+				ingressMode:   mode,
+				group:         &service.Group{ID: 4201, Platform: service.PlatformOpenAI, MaxReasoningEffort: "high"},
+				firstPayload:  first,
+				midPayload:    `{"type":"response.create","reasoning":{"effort":"disabled"}}`,
+				secondPayload: `{"type":"response.create","model":"gpt-6.2-astra","reasoning":{"effort":"disabled"}}`,
+			})
+
+			for i := range 2 {
+				require.Equal(t, "high", gjson.GetBytes(got.upstreamPayloads[i], "reasoning.effort").String())
+				require.Equal(t, testStringPtr("persistent"), got.logs[i].RequestedReasoningEffort)
+				require.Equal(t, testStringPtr("high"), got.logs[i].ReasoningEffort)
+			}
+			require.Equal(t, "disabled", gjson.GetBytes(got.upstreamPayloads[2], "reasoning.effort").String())
+			require.Nil(t, got.logs[2].RequestedReasoningEffort)
+			require.Nil(t, got.logs[2].ReasoningEffort)
+		})
+	}
+}
+
 func TestOpenAIResponsesWebSocket_PassthroughUsageLogInfersReasoningFromInitialRequestModel(t *testing.T) {
 	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 		firstPayload: `{"type":"response.create","model":"gpt-5.4-xhigh","stream":false}`,

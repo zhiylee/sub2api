@@ -97,8 +97,9 @@ type openAIWSIngressTurnError struct {
 }
 
 type openAIWSCurrentTurnFailoverError struct {
-	cause        error
-	retryPayload []byte
+	cause                    error
+	retryPayload             []byte
+	requestedReasoningEffort *string
 }
 
 func (e *openAIWSCurrentTurnFailoverError) Error() string {
@@ -115,11 +116,22 @@ func (e *openAIWSCurrentTurnFailoverError) Unwrap() error {
 	return e.cause
 }
 
-func newOpenAIWSCurrentTurnFailoverError(cause error, retryPayload []byte) error {
+func newOpenAIWSCurrentTurnFailoverError(cause error, retryPayload []byte, requestedEffort *string) error {
 	return &openAIWSCurrentTurnFailoverError{
-		cause:        cause,
-		retryPayload: append([]byte(nil), retryPayload...),
+		cause:                    cause,
+		retryPayload:             append([]byte(nil), retryPayload...),
+		requestedReasoningEffort: requestedEffort,
 	}
+}
+
+// OpenAIWSCurrentTurnRequestedEffort preserves the client's effort when the
+// HTTP bridge retries a turn whose payload has already been capped.
+func OpenAIWSCurrentTurnRequestedEffort(err error) *string {
+	var retryErr *openAIWSCurrentTurnFailoverError
+	if !errors.As(err, &retryErr) || retryErr == nil {
+		return nil
+	}
+	return retryErr.requestedReasoningEffort
 }
 
 // OpenAIWSCurrentTurnRetryPayload returns an isolated copy of the payload that

@@ -545,6 +545,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
 	}
+	forwardResult.captureGPT63UsageEffort(canonicalImageIntentBody, body, firstNonEmpty(upstreamPassthroughModel, policyModel))
 	if imageCount > 0 {
 		forwardResult.ImageCount = imageCount
 		forwardResult.ImageSize = imageSizeTier

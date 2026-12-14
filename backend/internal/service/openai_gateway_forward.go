@@ -1107,6 +1107,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				wsResult.ImageInputSize = imageInputSize
 				wsResult.BillingModel = imageBillingModel
 			}
+			wsResult.captureGPT63UsageEffort(originalBody, body, upstreamModel)
 			httpCacheBilling(c).attach(wsResult)
 			return wsResult, nil
 		}
@@ -1465,6 +1466,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			Duration:                      time.Since(startTime),
 			FirstTokenMs:                  firstTokenMs,
 		}
+		forwardResult.captureGPT63UsageEffort(originalBody, outbound, upstreamModel)
 		if imageCount > 0 {
 			forwardResult.ImageCount = imageCount
 			forwardResult.ImageSize = imageSizeTier

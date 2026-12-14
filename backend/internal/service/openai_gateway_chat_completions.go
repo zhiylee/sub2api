@@ -508,6 +508,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 			result.ReasoningEffort = &re
 		}
 	}
+	result.captureGPT63UsageEffort(body, responsesBody, upstreamModel)
 
 	// Extract and save Codex usage snapshot from response headers (for OAuth accounts).
 	// 排除 spark 影子:其 codex_* 仅由 QueryUsage(/wham/usage bengalfox)更新(外审第7轮 P1)。
