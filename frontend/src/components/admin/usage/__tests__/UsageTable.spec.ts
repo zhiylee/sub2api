@@ -194,6 +194,35 @@ describe('admin UsageTable tooltip', () => {
     }
   })
 
+  it.each([false, true])('limits fallback subsidy details to admins when attribution is missing (admin %s)', async (admin) => {
+    const row = {
+      ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 500, cache_read_tokens: 9500,
+      openai_cache_details: {
+        attribution_status: 'missing', prompt_cache_rule: 'reuse_developer',
+        upstream_cache_read_tokens: 8200, attributed_cached_tokens: null,
+        instructions_tokens: null, instructions_cached_tokens: null,
+        cache_subsidy_tokens: 1300, cache_subsidy_cost: 0.0123, cache_subsidy_upstream_cost: 0.2,
+      },
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], columns: [], showAccountBilling: admin },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    const tokenButton = wrapper.get('button[aria-label="usage.tokenDetails"]')
+    await tokenButton.trigger('focus')
+    const tokens = wrapper.get('[role="tooltip"]').text()
+    expect(tokens).toContain('9,500')
+    for (const detail of ['8,200', '1,300', 'statuses.missing', '$0.01230000']) {
+      expect(tokens.includes(detail)).toBe(admin)
+    }
+    await tokenButton.trigger('blur')
+    await wrapper.get(costTooltipButton).trigger('focus')
+    const cost = wrapper.get('[role="tooltip"]').text()
+    expect(cost).toContain('User billed$0.40000000')
+    expect(cost).not.toMatch(/discount|0\.01230000/i)
+    wrapper.unmount()
+  })
+
   it('shows the two OpenAI cache-write buckets without Anthropic lifetime labels', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', cache_creation_tokens: 2399, cache_creation_30m_tokens: 9, cache_creation_12h_tokens: 2390 }
     const wrapper = mount(UsageTable, {

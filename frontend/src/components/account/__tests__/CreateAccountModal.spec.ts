@@ -261,12 +261,15 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     const subsidy = settings.get('[data-testid="cache-subsidy-toggle"]')
     expect(subsidy.attributes('aria-checked')).toBe('false')
     await subsidy.trigger('click')
+    const fallback = settings.get<HTMLInputElement>('[data-testid="cache-subsidy-missing-attribution"]')
+    expect(fallback.element.value).toBe('')
+    await fallback.setValue('90')
     await wrapper.get('#create-account-form').trigger('submit.prevent')
     await flushPromises()
     const extra = createAccountMock.mock.lastCall?.[0].extra
     expect(extra).toMatchObject({
       openai_prompt_cache_models: ['public-glm'],
-      openai_cache_subsidy: { 'public-glm': { limit_percent: 91, min_margin_percent: 15 } },
+      openai_cache_subsidy: { 'public-glm': { limit_percent: 91, min_margin_percent: 15, missing_attribution_percent: 90 } },
       openai_upstream_free_fast: true
     })
     expect(extra).not.toHaveProperty('openai_free_fast')

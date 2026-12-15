@@ -497,6 +497,7 @@ describe('EditAccountModal', () => {
     expect(diagnostics.attributes()).not.toHaveProperty('disabled')
     expect(first.attributes('aria-checked')).toBe('true')
     expect(second.attributes('aria-checked')).toBe('false')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="cache-subsidy-missing-attribution"]').element.value).toBe('')
     const limit = wrapper.get<HTMLInputElement>('[data-testid="cache-subsidy-limit"]')
     expect(limit.element.value).toBe('94')
     await limit.setValue('90.5')
@@ -516,6 +517,39 @@ describe('EditAccountModal', () => {
     const extra = updateAccountMock.mock.lastCall?.[1].extra
     expect(extra.openai_cache_subsidy).toEqual({ 'gpt-6.2-sol': { limit_percent: 95, min_margin_percent: 0 } })
     expect(extra).toMatchObject({ openai_upstream_free_fast: false, openai_free_fast: true, unrelated: 'keep' })
+    wrapper.unmount()
+  })
+
+  it('validates and clears the fallback hit rate without disabling itemized subsidies', async () => {
+    const account = buildAccount()
+    const rule = { limit_percent: 100, min_margin_percent: 10, missing_attribution_percent: 95 }
+    account.extra = {
+      openai_prompt_cache_models: ['gpt-6.3-astra'],
+      openai_cache_subsidy: { 'gpt-6.3-astra': rule }
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const fallback = wrapper.get<HTMLInputElement>('[data-testid="cache-subsidy-missing-attribution"]')
+    const diagnostics = wrapper.get('[data-testid="open-cache-diagnostics"]')
+    expect(fallback.element.value).toBe('95')
+    for (const value of ['-1', '95.5', '101']) {
+      await fallback.setValue(value)
+      expect(fallback.element.checkValidity()).toBe(false)
+    }
+    await fallback.setValue('0')
+    expect(fallback.element.checkValidity()).toBe(true)
+    expect(diagnostics.attributes()).toHaveProperty('disabled')
+    await fallback.setValue('95')
+    expect(diagnostics.attributes()).not.toHaveProperty('disabled')
+    await fallback.setValue('')
+    expect(fallback.element.checkValidity()).toBe(true)
+    expect(diagnostics.attributes()).toHaveProperty('disabled')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra.openai_cache_subsidy).toEqual({
+      'gpt-6.3-astra': { limit_percent: 100, min_margin_percent: 10 }
+    })
+    expect(rule.missing_attribution_percent).toBe(95)
     wrapper.unmount()
   })
 

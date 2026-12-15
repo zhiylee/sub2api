@@ -3,10 +3,12 @@ export default {
     models: 'Models for instruction caching',
     title: 'Cache diagnostics',
     subsidy: 'Cache subsidy',
-    subsidyHint: 'No subsidy applies when upstream cache reads are zero. Only the cached input prefix counts. Top-level fields count separately. The hit rate cap and minimum margin both apply. Upstream costs use the account billing multiplier. Removing a model clears its subsidy.',
+    subsidyHint: 'No subsidy applies when cache reads are zero or the breakdown is invalid. With a valid breakdown, only the cached input prefix counts. Top-level fields count separately. The hit rate cap and minimum margin apply to all subsidies. Upstream costs use the account billing multiplier. Removing a model clears its subsidy.',
     removeSubsidy: 'Removing this model from optimization also clears its cache subsidy settings.',
     subsidyLimit: 'Hit rate cap after subsidy (%)',
     minMargin: 'Minimum gross margin (%)',
+    missingAttribution: 'Fallback hit rate (%)',
+    missingAttributionHint: 'The fallback applies only when the upstream reports cache hits without a breakdown. It increases billed cache reads toward the target rate (e.g. 95%), subject to the hit rate cap and minimum margin. Users see only the billed cache reads. Leave blank or enter 0 to disable.',
     usage: {
       rule: 'Cache rule',
       status: 'Attribution check',

@@ -36,7 +36,7 @@ func TestOpenAICacheAttributionSample(t *testing.T) {
 	require.Zero(t, *a.InstructionsCachedTokens)
 
 	var checked []int
-	billed := a.subsidizedCachedTokens(91, func(n int) bool {
+	billed := a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: 91}, func(n int) bool {
 		checked = append(checked, n)
 		return true
 	})
@@ -53,7 +53,7 @@ func TestOpenAICacheAttributionSample(t *testing.T) {
 		{80, 8576, 6941}, {91, 7604, 6941}, {100, 7605, 7605}, {100, 8350, 7899},
 		{100, 8500, 8429}, {100, 8576, 8576}, {0, 8576, 6941}, {101, 8576, 6941},
 	} {
-		billed := a.subsidizedCachedTokens(tc.percent, func(n int) bool {
+		billed := a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: tc.percent}, func(n int) bool {
 			require.Greater(t, n, a.CachedTokens)
 			return n <= tc.affordable
 		})
@@ -65,7 +65,7 @@ func TestOpenAICacheAttributionSample(t *testing.T) {
 		require.Equal(t, billed, parsed.CachedTokens)
 		require.Equal(t, billed, *parsed.AttributedCachedTokens)
 	}
-	require.Equal(t, 6941, a.subsidizedCachedTokens(91, nil))
+	require.Equal(t, 6941, a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: 91}, nil))
 	_, err = a.rewriteUsage(usage, 8577)
 	require.Error(t, err)
 }
@@ -73,8 +73,8 @@ func TestOpenAICacheAttributionSample(t *testing.T) {
 func TestOpenAICacheAttributionWireOrder(t *testing.T) {
 	usage := gjson.Parse(`{"attribution":{"request_fields":{"instructions":{"input_tokens":20,"cached_tokens":20},"tools":{"input_tokens":12,"cached_tokens":12}},"extra":"keep","items":[{"id":"abc","input_tokens":68,"cached_tokens":64,"foo":true}]},"input_tokens":100,"input_tokens_details":{"cached_tokens":21}}`)
 	a := parseOpenAICacheAttribution(usage)
-	require.Equal(t, 32, a.subsidizedCachedTokens(32, func(int) bool { return true }))
-	require.Equal(t, 21, a.subsidizedCachedTokens(21, func(int) bool { t.Fatal("already at cap"); return true }))
+	require.Equal(t, 32, a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: 32}, func(int) bool { return true }))
+	require.Equal(t, 21, a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: 21}, func(int) bool { t.Fatal("already at cap"); return true }))
 	raw, err := a.rewriteUsage(usage, 21)
 	require.NoError(t, err)
 	require.Equal(t, strings.NewReplacer(`"cached_tokens":12`, `"cached_tokens":1`, `"cached_tokens":64`, `"cached_tokens":0`).Replace(usage.Raw), raw)
@@ -90,7 +90,7 @@ func TestOpenAICacheAttributionRequestFieldsIndependentOfItemPrefix(t *testing.T
 		usage := gjson.Parse(`{"input_tokens":100,"input_tokens_details":{"cached_tokens":21},"attribution":{` + groups + `}}`)
 		a := parseOpenAICacheAttribution(usage)
 		require.Equal(t, 75, *a.AttributedCachedTokens)
-		billed := a.subsidizedCachedTokens(91, func(int) bool { return true })
+		billed := a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: 91}, func(int) bool { return true })
 		require.Equal(t, 45, billed)
 		raw, err := a.rewriteUsage(usage, billed)
 		require.NoError(t, err)
@@ -106,7 +106,7 @@ func TestOpenAICacheAttributionZero(t *testing.T) {
 	require.Equal(t, "valid", a.Status)
 	require.Zero(t, *a.AttributedCachedTokens)
 	require.Nil(t, a.InstructionsTokens)
-	require.Zero(t, a.subsidizedCachedTokens(91, func(int) bool { return true }))
+	require.Zero(t, a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: 91}, func(int) bool { return true }))
 	raw, err := a.rewriteUsage(usage, 0)
 	require.NoError(t, err)
 	require.Equal(t, usage.Raw, raw)
@@ -139,7 +139,7 @@ func TestOpenAICacheAttributionInvalid(t *testing.T) {
 			} else {
 				require.Nil(t, a.AttributedCachedTokens)
 			}
-			require.Equal(t, a.CachedTokens, a.subsidizedCachedTokens(100, func(int) bool { return true }))
+			require.Equal(t, a.CachedTokens, a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: 100}, func(int) bool { return true }))
 			raw, err := a.rewriteUsage(usage, a.CachedTokens)
 			require.NoError(t, err)
 			require.True(t, gjson.Valid(raw))
@@ -154,7 +154,7 @@ func BenchmarkOpenAICacheAttribution(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		a := parseOpenAICacheAttribution(usage)
-		billed := a.subsidizedCachedTokens(91, func(int) bool { return true })
+		billed := a.subsidizedCachedTokens(openAICacheSubsidy{limitPercent: 91}, func(int) bool { return true })
 		if _, err := a.rewriteUsage(usage, billed); err != nil {
 			b.Fatal(err)
 		}

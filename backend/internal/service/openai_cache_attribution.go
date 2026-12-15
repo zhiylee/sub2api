@@ -33,7 +33,10 @@ func openAICacheTokenCount(value gjson.Result) (int, bool) {
 		return 0, false
 	}
 	n, err := strconv.Atoi(value.Raw)
-	return n, err == nil && n >= 0
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 func parseOpenAICacheAttribution(usage gjson.Result) *openAICacheAttribution {
@@ -122,13 +125,22 @@ func parseOpenAICacheAttribution(usage gjson.Result) *openAICacheAttribution {
 	return a
 }
 
-func (a *openAICacheAttribution) candidateEnd(limitPercent int) int {
-	if a.Status != "valid" || a.CachedTokens == 0 || limitPercent < 1 || limitPercent > 100 {
+func (a *openAICacheAttribution) candidateCount(rule openAICacheSubsidy) int {
+	percent := rule.limitPercent
+	if a.Status == "missing" {
+		percent = min(percent, rule.missingAttributionPercent)
+	} else if a.Status != "valid" {
 		return 0
 	}
-	limit := (a.InputTokens/100)*limitPercent + (a.InputTokens%100)*limitPercent/100
+	if a.CachedTokens == 0 || percent < 1 || percent > 100 {
+		return 0
+	}
+	limit := (a.InputTokens/100)*percent + (a.InputTokens%100)*percent/100
 	if a.CachedTokens >= limit {
 		return 0
+	}
+	if a.Status == "missing" {
+		return limit - a.CachedTokens
 	}
 	n := sort.Search(len(a.parts), func(i int) bool { return a.parts[i].eligibleTotal > limit })
 	if n == 0 || a.parts[n-1].eligibleTotal <= a.CachedTokens {
@@ -137,31 +149,45 @@ func (a *openAICacheAttribution) candidateEnd(limitPercent int) int {
 	return n
 }
 
-// eligible 按候选的完整缓存总量试算毛利。先试上限内最高档，毛利不足再二分回退。
-func (a *openAICacheAttribution) subsidizedCachedTokens(limitPercent int, eligible func(int) bool) int {
-	n := a.candidateEnd(limitPercent)
+// 分项有效时只选完整分项，缺分项时按整数 token 选档，无需为长上下文分配逐 token 的候选列表。
+func (a *openAICacheAttribution) candidateTokens(i int) int {
+	if a.Status == "missing" {
+		return a.CachedTokens + i + 1
+	}
+	return a.parts[i].eligibleTotal
+}
+
+// 先试上限内最高档，毛利不足再二分回退。
+func (a *openAICacheAttribution) subsidizedCachedTokens(rule openAICacheSubsidy, eligible func(int) bool) int {
+	n := a.candidateCount(rule)
 	if n == 0 || eligible == nil {
 		return a.CachedTokens
 	}
-	if eligible(a.parts[n-1].eligibleTotal) {
-		return a.parts[n-1].eligibleTotal
+	if top := a.candidateTokens(n - 1); eligible(top) {
+		return top
 	}
 	firstRejected := sort.Search(n-1, func(i int) bool {
-		candidate := a.parts[i].eligibleTotal
+		candidate := a.candidateTokens(i)
 		return candidate > a.CachedTokens && !eligible(candidate)
 	})
 	if firstRejected == 0 {
 		return a.CachedTokens
 	}
-	return max(a.CachedTokens, a.parts[firstRejected-1].eligibleTotal)
+	return max(a.CachedTokens, a.candidateTokens(firstRejected-1))
 }
 
 // usage 必须是解析时的同一个用量对象。原汇总可能落在某一项内部，即使没有补贴也要截断后续值。
 func (a *openAICacheAttribution) rewriteUsage(usage gjson.Result, billedCached int) (string, error) {
-	if a.Status != "valid" {
-		if a.Status == "missing" {
+	if a.Status == "missing" {
+		if billedCached == a.CachedTokens {
 			return usage.Raw, nil
 		}
+		if a.CachedTokens == 0 || billedCached < a.CachedTokens || billedCached > a.InputTokens {
+			return "", errors.New("billed cached tokens outside input range")
+		}
+		return sjson.Set(usage.Raw, "input_tokens_details.cached_tokens", billedCached)
+	}
+	if a.Status != "valid" {
 		return sjson.Delete(usage.Raw, "attribution")
 	}
 	if billedCached < a.CachedTokens || billedCached > *a.AttributedCachedTokens {

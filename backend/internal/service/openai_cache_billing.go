@@ -14,6 +14,17 @@ import (
 
 const openAIHTTPCacheBillingKey = "openai_http_cache_billing"
 
+var openAIResponseUsagePaths = [...]string{"usage", "response.usage", "data.usage", "data.response.usage"}
+
+func openAIResponseUsagePath(payload []byte) (string, gjson.Result) {
+	for _, path := range openAIResponseUsagePaths {
+		if raw := gjson.GetBytes(payload, path); raw.IsObject() {
+			return path, raw
+		}
+	}
+	return "", gjson.Result{}
+}
+
 // RequiresMandatoryUsageRecord 让媒体、搜索和已下发的缓存补贴在记账队列溢出时同步结算。
 func (r *OpenAIForwardResult) RequiresMandatoryUsageRecord() bool {
 	return r != nil && (r.ImageCount > 0 || r.VideoCount > 0 || r.SearchCount > 0 || r.WebSearchCalls > 0 ||
@@ -86,6 +97,58 @@ func openAICacheSuccessEvent(kind string) bool {
 	return kind == "response.completed" || kind == "response.done"
 }
 
+// 中间帧的原始用量仍供网关累计。补贴要到终态才能确定，不能提前向客户端报出另一份缓存量。
+func openAIClientProgressUsage(account *Account, model, eventType string, payload []byte) []byte {
+	if openAIStreamEventTypeIsTerminal(eventType) || !bytes.Contains(payload, []byte(`"usage"`)) {
+		return payload
+	}
+	if _, enabled := openAICacheSubsidyFor(account, model); !enabled {
+		return payload
+	}
+	for _, path := range openAIResponseUsagePaths {
+		raw := gjson.GetBytes(payload, path)
+		for _, key := range []string{"input_tokens_details.cached_tokens", "attribution"} {
+			if raw.Get(key).Exists() {
+				if out, err := sjson.DeleteBytes(payload, path+"."+key); err == nil {
+					payload = out
+				}
+			}
+		}
+	}
+	return payload
+}
+
+func (s *OpenAIGatewayService) applySSECacheBilling(c *gin.Context, eventType string, payload []byte, usage *OpenAIUsage, imageCount int) []byte {
+	if openAICacheSuccessEvent(eventType) {
+		return s.applyHTTPCacheBilling(c, payload, usage, imageCount)
+	}
+	if !bytes.Contains(payload, []byte(`"usage"`)) {
+		return payload
+	}
+	if b := httpCacheBilling(c); b != nil {
+		return openAIClientProgressUsage(b.input.Account, firstNonEmpty(b.result.UpstreamModel, b.result.Model), eventType, payload)
+	}
+	return payload
+}
+
+// 非流式客户端只收到 response 对象，部分上游把 usage 放在终态事件的外层。
+func (b *openAIHTTPCacheBilling) withTerminalUsage(body, event []byte) []byte {
+	if b == nil || len(body) == 0 || gjson.GetBytes(body, "usage").IsObject() {
+		return body
+	}
+	outer := gjson.GetBytes(event, "usage")
+	if !outer.IsObject() {
+		return body
+	}
+	if _, enabled := openAICacheSubsidyFor(b.input.Account, firstNonEmpty(b.result.UpstreamModel, b.result.Model)); !enabled {
+		return body
+	}
+	if out, err := sjson.SetRawBytes(body, "usage", []byte(outer.Raw)); err == nil {
+		return out
+	}
+	return body
+}
+
 func (s *OpenAIGatewayService) applyHTTPCacheBilling(c *gin.Context, payload []byte, usage *OpenAIUsage, imageCount int) []byte {
 	b := httpCacheBilling(c)
 	if b == nil || b.result.cacheDecision != nil || usage == nil {
@@ -138,21 +201,45 @@ func (s *OpenAIGatewayService) applyWSCacheBilling(ctx context.Context, hooks *O
 	return s.applyCacheBilling(ctx, input, rule, payload)
 }
 
-func canGrantOpenAICache(result *OpenAIForwardResult, usage gjson.Result, a *openAICacheAttribution) bool {
+func canGrantOpenAICache(result *OpenAIForwardResult, payload []byte, path string, usage gjson.Result, a *openAICacheAttribution) bool {
 	u := result.Usage
-	if a.Status != "valid" || a.InputTokens != u.InputTokens || a.CachedTokens != u.CacheReadInputTokens ||
-		*a.AttributedCachedTokens <= a.CachedTokens || u.OutputTokens < 0 || u.ImageInputTokens != 0 || u.ImageOutputTokens != 0 ||
+	if a.InputTokens != u.InputTokens || a.CachedTokens != u.CacheReadInputTokens ||
+		u.OutputTokens < 0 || u.ImageInputTokens != 0 || u.ImageOutputTokens != 0 ||
 		u.ImageCacheReadTokens != 0 || u.billingUsageTokens().CacheCreationTokens != 0 ||
 		result.ImageCount != 0 || result.VideoCount != 0 || result.AudioUsage != nil || result.SearchCount != 0 || result.WebSearchCalls != 0 {
 		return false
 	}
-	// 多套汇总或混合模态时无法可靠地把普通输入移到缓存读取。
+	// 各协议读取汇总的优先级不同，多份用量可能导致下发和扣费不一致。
+	if bytes.Count(payload, []byte(`"usage"`)) > 1 {
+		for _, other := range openAIResponseUsagePaths {
+			if path != other && gjson.GetBytes(payload, other).IsObject() {
+				return false
+			}
+		}
+	}
+	// 兼容协议只复制部分用量字段，仍需核对原始缓存写入和混合模态。
+	if openAICacheCreationTokensFromUsage(usage) != 0 {
+		return false
+	}
 	for _, key := range []string{"prompt_tokens_details.cached_tokens", "cached_tokens", "cache_read_tokens", "cache_read_input_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens"} {
 		if usage.Get(key).Exists() {
 			return false
 		}
 	}
-	return usage.Get("input_tokens_details.image_tokens").Int() == 0 && usage.Get("output_tokens_details.image_tokens").Int() == 0
+	for _, key := range []string{"input_tokens_details", "output_tokens_details", "prompt_tokens_details", "completion_tokens_details"} {
+		details := usage.Get(key)
+		if details.Get("image_tokens").Int() != 0 || details.Get("audio_tokens").Int() != 0 {
+			return false
+		}
+	}
+	if bytes.Contains(payload, []byte(`"image_gen"`)) {
+		mergeHostedImageGenToolUsage(gjson.GetBytes(payload, strings.TrimSuffix(path, "usage")+"tool_usage.image_gen"), &u)
+		if u.ImageInputTokens != 0 || u.ImageOutputTokens != 0 {
+			return false
+		}
+	}
+	// WS 透传的图片结果可能仅出现在 output，未计入 ImageCount。
+	return !result.OpenAIWSMode || countOpenAIResponseImageOutputsFromJSONBytes(payload) == 0
 }
 
 func (s *OpenAIGatewayService) applyCacheBilling(ctx context.Context, input *OpenAIRecordUsageInput, rule string, payload []byte) []byte {
@@ -181,12 +268,16 @@ func (s *OpenAIGatewayService) applyCacheBilling(ctx context.Context, input *Ope
 	}}
 	result.cacheDecision = decision
 	settings, enabled := openAICacheSubsidyFor(account, model)
-	if !enabled || a.Status == "missing" {
+	if !enabled {
+		return payload
+	}
+	canGrant := a.candidateCount(settings) > 0 && canGrantOpenAICache(result, payload, path, raw, a)
+	if a.Status == "missing" && (!canGrant || settings.minMarginPercent == 100) {
 		return payload
 	}
 	// 先试算、再改写，两者都成功才把补贴交给异步扣费。保留原始汇总时同样要对齐分项。
 	next := *decision
-	if a.candidateEnd(settings.limitPercent) > 0 && canGrantOpenAICache(result, raw, a) && input.APIKey != nil && input.User != nil && s.billingService != nil {
+	if canGrant && input.APIKey != nil && input.User != nil && s.billingService != nil {
 		grant := &openAICacheGrant{rule: settings, attribution: a, details: &next.details}
 		// 客户端断开后仍会读完上游用量，查询用户倍率不能沿用已取消的请求。
 		pricingCtx, cancel := detachedBillingContext(ctx)

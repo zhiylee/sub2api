@@ -101,6 +101,141 @@ func TestOpenAICacheSubsidySettlement(t *testing.T) {
 	}
 }
 
+func TestOpenAICacheMissingAttributionSettlement(t *testing.T) {
+	usage, err := sjson.Delete(cacheSubsidyTestUsage, "attribution")
+	require.NoError(t, err)
+	body := []byte(`{"response":{"status":"completed","usage":` + usage + `}}`)
+	for _, tc := range []struct {
+		name          string
+		limit, margin int
+		rate, charge  float64
+		billed        int
+	}{
+		// 8648 × 95% 向下取整为 8215。另一个上限 91% 对应 7869。
+		{"target", 100, 10, 0.03, 0.00069500, 8215},
+		{"limit", 91, 10, 0.05, 0.00095796, 7869},
+		// 多补 1 个 token 后实付降至 0.00092376，低于采购成本 0.00083162 ÷ 90%。
+		{"margin limits tokens", 100, 10, 0.05, 0.00092452, 7913},
+		{"no room", 100, 10, 0.10, 0.00166324, 6941},
+		{"full margin", 100, 100, 0.05, 0.00166324, 6941},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, input, logs, bills := cacheSubsidyFixture()
+			input.Account.RateMultiplier = &tc.rate
+			input.Account.Extra[OpenAICacheSubsidyExtraKey] = map[string]any{
+				cacheSubsidyTestModel: map[string]any{"limit_percent": tc.limit, "min_margin_percent": tc.margin, "missing_attribution_percent": 95},
+			}
+			out := svc.applyCacheBilling(t.Context(), input, "", body)
+			want, err := sjson.SetBytes(body, "response.usage.input_tokens_details.cached_tokens", tc.billed)
+			require.NoError(t, err)
+			require.JSONEq(t, string(want), string(out))
+			require.Equal(t, tc.billed, input.Result.Usage.CacheReadInputTokens)
+			require.Equal(t, tc.billed > 6941, input.Result.RequiresMandatoryUsageRecord())
+			require.NoError(t, svc.RecordUsage(t.Context(), input))
+			row, cmd := logs.lastLog, bills.lastCmd
+			require.Equal(t, tc.billed, row.CacheReadTokens)
+			require.Equal(t, 8648-tc.billed, row.InputTokens)
+			require.Equal(t, row.InputTokens, cmd.InputTokens)
+			require.Equal(t, row.CacheReadTokens, cmd.CacheReadTokens)
+			require.InDelta(t, tc.charge*20, row.TotalCost, 1e-12)
+			require.InDelta(t, tc.charge*2, *row.ActualCostBeforeDiscount, 1e-12)
+			require.InDelta(t, 0.0166324, *row.AccountStatsCost, 1e-12)
+			require.Equal(t, QuantizeUsageBillingAmount(0.0166324*tc.rate), cmd.AccountQuotaCost)
+			require.InDelta(t, tc.charge, row.ActualCost, 1e-12)
+			require.Equal(t, tc.charge, cmd.BalanceCost)
+			require.Equal(t, tc.charge, cmd.APIKeyQuotaCost)
+			require.Equal(t, tc.charge, cmd.APIKeyRateLimitCost)
+			d := row.OpenAICacheDetails
+			require.Equal(t, "missing", d.AttributionStatus)
+			require.Nil(t, d.AttributedCachedTokens)
+			require.Equal(t, 6941, d.UpstreamCacheReadTokens)
+			require.Equal(t, tc.billed-6941, d.CacheSubsidyTokens)
+			require.Equal(t, cmd.AccountQuotaCost, QuantizeUsageBillingAmount(*d.CacheSubsidyUpstreamCost))
+			require.InDelta(t, 0.00166324-tc.charge, d.CacheSubsidyCost, 1e-12)
+		})
+	}
+}
+
+func TestOpenAICacheMissingAttributionExclusions(t *testing.T) {
+	usage, err := sjson.Delete(cacheSubsidyTestUsage, "attribution")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, field string
+		value       any
+	}{
+		{"legacy rule", "", nil},
+		{"disabled", "", 0},
+		{"already above target", "", 80},
+		{"zero cached", "input_tokens_details.cached_tokens", 0},
+		{"duplicate summary", "cached_tokens", 6941},
+		{"missing summary", "input_tokens_details", nil},
+		{"invalid count", "input_tokens_details.cached_tokens", 6941.5},
+		{"mixed", "input_tokens_details.image_tokens", 123},
+		{"audio", "output_tokens_details.audio_tokens", 5},
+		{"cache creation", "input_tokens_details.cache_write_tokens", 10},
+		{"null attribution", "attribution", nil},
+		{"valid without gap", "attribution.items", []map[string]int{{"input_tokens": 8648, "cached_tokens": 6941}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, input, _, _ := cacheSubsidyFixture()
+			raw := usage
+			rule := map[string]any{"limit_percent": 100, "min_margin_percent": 10}
+			if tc.field != "" {
+				rule["missing_attribution_percent"] = 95
+				updated, setErr := sjson.Set(raw, tc.field, tc.value)
+				require.NoError(t, setErr)
+				raw = updated
+			} else if tc.value != nil {
+				rule["missing_attribution_percent"] = tc.value
+			}
+			input.Account.Extra[OpenAICacheSubsidyExtraKey] = map[string]any{cacheSubsidyTestModel: rule}
+			input.Result.Usage, _ = openAIUsageFromGJSON(gjson.Parse(raw))
+			svc.applyCacheBilling(t.Context(), input, "", []byte(`{"usage":`+raw+`}`))
+			require.Zero(t, input.Result.cacheDecision.details.CacheSubsidyCost)
+			require.False(t, input.Result.RequiresMandatoryUsageRecord())
+		})
+	}
+}
+
+func TestOpenAICacheMissingAttributionEnvelope(t *testing.T) {
+	usage, err := sjson.Delete(cacheSubsidyTestUsage, "attribution")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"nested attribution", `{"usage":` + usage + `,"response":{"usage":` + cacheSubsidyTestUsage + `}}`},
+		{"wrapped usage", `{"usage":` + usage + `,"data":{"response":{"usage":` + usage + `}}}`},
+		{"image result", `{"response":{"usage":` + usage + `,"output":[{"type":"image_generation_call","result":"image"}]}}`},
+		{"tool usage", `{"response":{"usage":` + usage + `,"tool_usage":{"image_gen":{"output_tokens_details":{"image_tokens":5}}}}}`},
+		{"image omitted by adapter", `{"usage":` + strings.Replace(usage, `"output_tokens":5`, `"output_tokens":5,"completion_tokens_details":{"image_tokens":5}`, 1) + `}`},
+		{"write omitted by adapter", `{"response":{"usage":` + strings.Replace(usage, `"cached_tokens"`, `"cache_write_tokens":10,"cached_tokens"`, 1) + `}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, input, _, _ := cacheSubsidyFixture()
+			input.Account.Extra[OpenAICacheSubsidyExtraKey] = map[string]any{
+				cacheSubsidyTestModel: map[string]any{"limit_percent": 100, "min_margin_percent": 10, "missing_attribution_percent": 95},
+			}
+			input.Result.OpenAIWSMode = true
+			require.Equal(t, tc.body, string(svc.applyCacheBilling(t.Context(), input, "", []byte(tc.body))))
+			require.Zero(t, input.Result.cacheDecision.details.CacheSubsidyCost)
+		})
+	}
+}
+
+func TestOpenAICacheProgressUsage(t *testing.T) {
+	svc, input, _, _ := cacheSubsidyFixture()
+	original := []byte(`{"type":"response.in_progress","response":{"usage":` + cacheSubsidyTestUsage + `}}`)
+	var usage OpenAIUsage
+	svc.parseSSEUsageBytesWithType(original, "response.in_progress", &usage)
+	client := openAIClientProgressUsage(input.Account, cacheSubsidyTestModel, "response.in_progress", original)
+	require.False(t, gjson.GetBytes(client, "response.usage.attribution").Exists())
+	require.False(t, gjson.GetBytes(client, "response.usage.input_tokens_details.cached_tokens").Exists())
+	require.Equal(t, int64(8648), gjson.GetBytes(client, "response.usage.input_tokens").Int())
+	require.Equal(t, 6941, usage.CacheReadInputTokens)
+	require.Equal(t, original, openAIClientProgressUsage(input.Account, "other", "response.in_progress", original))
+	require.Equal(t, original, openAIClientProgressUsage(input.Account, cacheSubsidyTestModel, "response.completed", original))
+}
+
 func TestOpenAICacheSubsidyControls(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
@@ -249,6 +384,17 @@ func TestOpenAIUpstreamFreeFastIndependent(t *testing.T) {
 }
 
 func TestOpenAICacheSubsidyHTTP(t *testing.T) {
+	missing, err := sjson.Delete(cacheSubsidyTestUsage, "attribution")
+	require.NoError(t, err)
+	t.Run("valid", func(t *testing.T) {
+		testOpenAICacheSubsidyHTTP(t, cacheSubsidyTestUsage, 7605, 0.0011586)
+	})
+	t.Run("missing", func(t *testing.T) {
+		testOpenAICacheSubsidyHTTP(t, missing, 7783, 0.00102332)
+	})
+}
+
+func testOpenAICacheSubsidyHTTP(t *testing.T, usage string, billed int, charge float64) {
 	for _, tc := range []struct {
 		path                         string
 		stream, passthrough, rawJSON bool
@@ -262,12 +408,22 @@ func TestOpenAICacheSubsidyHTTP(t *testing.T) {
 		t.Run(fmt.Sprintf("%s_stream=%t_passthrough=%t_json=%t", tc.path, tc.stream, tc.passthrough, tc.rawJSON), func(t *testing.T) {
 			svc, input, logs, _ := cacheSubsidyFixture()
 			input.Account.Extra["openai_passthrough"] = tc.passthrough
+			input.Account.Extra[OpenAICacheSubsidyExtraKey] = map[string]any{
+				cacheSubsidyTestModel: map[string]any{"limit_percent": 91, "min_margin_percent": 15, "missing_attribution_percent": 90},
+			}
 			body := []byte(fmt.Sprintf(`{"model":"gpt-6.3-astra","stream":%t,"input":[{"role":"developer","content":"test"},{"role":"user","content":"hello"}]}`, tc.stream))
 			if tc.path != "/v1/responses" {
 				body = []byte(fmt.Sprintf(`{"model":"gpt-6.3-astra","stream":%t,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`, tc.stream))
 			}
 			upstream := instructionsEchoUpstream("null")
-			payload := strings.Replace(instructionsEchoUpstreamSSE("null"), `{"input_tokens":11,"output_tokens":5,"total_tokens":16}`, strings.ReplaceAll(cacheSubsidyTestUsage, "\n", ""), 1)
+			payload := strings.Replace(instructionsEchoUpstreamSSE("null"), `{"input_tokens":11,"output_tokens":5,"total_tokens":16}`, strings.ReplaceAll(usage, "\n", ""), 1)
+			if tc.path == "/v1/responses" && tc.stream {
+				payload = strings.Replace(payload, `"status":"in_progress"`, `"status":"in_progress","usage":{"input_tokens":8648,"input_tokens_details":{"cached_tokens":6941}}`, 1)
+			}
+			if tc.path == "/v1/responses" && !tc.stream && !tc.rawJSON && !gjson.Get(usage, "attribution").Exists() {
+				// 部分兼容上游把 usage 放在终态事件的外层。
+				payload = strings.Replace(payload, `,"usage":`+usage+`}}`, `},"usage":`+usage+`}`, 1)
+			}
 			if tc.rawJSON {
 				_, terminal, ok := extractOpenAISSETerminalEvent(payload)
 				require.True(t, ok)
@@ -293,23 +449,26 @@ func TestOpenAICacheSubsidyHTTP(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, input.Result.cacheDecision)
-			require.Equal(t, 7605, input.Result.Usage.CacheReadInputTokens)
+			require.Equal(t, billed, input.Result.Usage.CacheReadInputTokens)
 			response := rec.Body.String()
 			if tc.path == "/v1/messages" {
-				require.Contains(t, response, `"cache_read_input_tokens":7605`)
-				require.Contains(t, response, `"input_tokens":1043`)
+				require.Contains(t, response, fmt.Sprintf(`"cache_read_input_tokens":%d`, billed))
+				require.Contains(t, response, fmt.Sprintf(`"input_tokens":%d`, 8648-billed))
 			} else {
-				require.Contains(t, response, `"cached_tokens":7605`)
+				require.Contains(t, response, fmt.Sprintf(`"cached_tokens":%d`, billed))
 			}
 			if tc.path == "/v1/responses" {
 				require.Equal(t, "reuse_developer", input.Result.cacheDecision.details.PromptCacheRule)
-				require.Contains(t, response, `"attribution"`)
+				require.Equal(t, gjson.Get(usage, "attribution").Exists(), strings.Contains(response, `"attribution"`))
 				require.NotContains(t, response, `"cached_tokens":294`)
 			}
 			require.NotContains(t, response, "cache_subsidy")
+			require.NotContains(t, response, `"cached_tokens":6941`)
+			require.NotContains(t, response, `"cache_read_input_tokens":6941`)
 			require.NoError(t, svc.RecordUsage(t.Context(), input))
-			require.Equal(t, 7605, logs.lastLog.CacheReadTokens)
-			require.InDelta(t, 0.0011586, logs.lastLog.ActualCost, 1e-12)
+			require.Equal(t, billed, logs.lastLog.CacheReadTokens)
+			require.Equal(t, 6941, logs.lastLog.OpenAICacheDetails.UpstreamCacheReadTokens)
+			require.InDelta(t, charge, logs.lastLog.ActualCost, 1e-12)
 		})
 	}
 }
@@ -318,7 +477,7 @@ func TestOpenAICacheSubsidySettings(t *testing.T) {
 	_, input, _, _ := cacheSubsidyFixture()
 	account := input.Account
 	require.NoError(t, validateOpenAIBillingExtra(account.Extra))
-	for _, key := range []string{"limit_percent", "min_margin_percent"} {
+	for _, key := range []string{"limit_percent", "min_margin_percent", "missing_attribution_percent"} {
 		for _, value := range []any{nil, "15", false, 91.01, 101, -1} {
 			rule := map[string]any{"limit_percent": 91, "min_margin_percent": 15}
 			rule[key] = value

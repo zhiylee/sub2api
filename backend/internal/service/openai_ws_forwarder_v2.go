@@ -683,6 +683,8 @@ readLoop:
 					responseField = gjson.GetBytes(message, "response")
 				}
 			}
+		} else if reqStream {
+			message = openAIClientProgressUsage(account, mappedModel, eventType, message)
 		}
 
 		if eventType == "error" || eventType == "response.failed" {
@@ -785,6 +787,9 @@ readLoop:
 		} else {
 			if responseField.Exists() && responseField.Type == gjson.JSON {
 				finalResponse = []byte(responseField.Raw)
+				if openAICacheSuccessEvent(eventType) {
+					finalResponse = httpCacheBilling(c).withTerminalUsage(finalResponse, message)
+				}
 			}
 		}
 

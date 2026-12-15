@@ -776,8 +776,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 			}
 
 			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
-			if !sawFailedEvent && openAICacheSuccessEvent(eventType) {
-				if out := s.applyHTTPCacheBilling(c, dataBytes, usage, imageCounter.Count()); !bytes.Equal(out, dataBytes) {
+			if !sawFailedEvent {
+				if out := s.applySSECacheBilling(c, eventType, dataBytes, usage, imageCounter.Count()); !bytes.Equal(out, dataBytes) {
 					line = "data: " + string(out)
 				}
 			}
@@ -1485,15 +1485,6 @@ func extractOpenAIUsageFromJSONBytes(body []byte) (OpenAIUsage, bool) {
 	return usage, ok
 }
 
-func openAIResponseUsagePath(payload []byte) (string, gjson.Result) {
-	for _, path := range []string{"usage", "response.usage", "data.usage", "data.response.usage"} {
-		if raw := gjson.GetBytes(payload, path); raw.IsObject() {
-			return path, raw
-		}
-	}
-	return "", gjson.Result{}
-}
-
 // openAIResponsesCompletedEventIsEmpty reports whether a response.completed /
 // response.done SSE payload carries no visible output and no error. Emptiness is
 // classified by the terminal output items, not by usage: reasoning tokens are
@@ -2070,6 +2061,7 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 	}
 	imageCount := countOpenAIImageOutputsFromSSEBody(bodyText)
 	if ok && openAICacheSuccessEvent(terminalType) {
+		body = httpCacheBilling(c).withTerminalUsage(body, terminalPayload)
 		body = s.applyHTTPCacheBilling(c, body, usage, imageCount)
 	}
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {

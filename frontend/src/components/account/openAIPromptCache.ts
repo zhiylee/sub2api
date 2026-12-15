@@ -4,7 +4,11 @@ import { readOpenAIEndpointCapabilities } from './openAIEndpointCapabilities'
 const modelsKey = 'openai_prompt_cache_models'
 const subsidyKey = 'openai_cache_subsidy'
 
-export type CacheSubsidies = Record<string, { limit_percent: number; min_margin_percent: number }>
+export type CacheSubsidies = Record<string, {
+  limit_percent: number
+  min_margin_percent: number
+  missing_attribution_percent?: number
+}>
 
 export function promptCacheModels(extra?: Account['extra']): string[] {
   const raw = extra?.[modelsKey]

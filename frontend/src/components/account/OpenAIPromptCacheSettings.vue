@@ -27,6 +27,7 @@
     <div v-if="models.length" class="space-y-2">
       <h5 class="input-label mb-0">{{ t('admin.promptCache.subsidy') }}</h5>
       <p class="input-hint">{{ t('admin.promptCache.subsidyHint') }}</p>
+      <p v-if="models.some(hasSubsidy)" class="input-hint">{{ t('admin.promptCache.missingAttributionHint') }}</p>
       <div v-for="model in models" :key="model" class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
         <div class="flex items-center justify-between gap-3">
           <span class="break-all text-sm font-medium">{{ model }}</span>
@@ -37,7 +38,7 @@
             @update:model-value="toggleSubsidy(model, $event)"
           />
         </div>
-        <div v-if="hasSubsidy(model)" class="mt-2 grid gap-3 sm:grid-cols-2">
+        <div v-if="hasSubsidy(model)" class="mt-2 grid items-end gap-3 sm:grid-cols-3">
           <label>
             <span class="input-label">{{ t('admin.promptCache.subsidyLimit') }}</span>
             <input v-model.number="subsidies[model].limit_percent" type="number" min="1" max="100" step="1" required class="input" data-testid="cache-subsidy-limit" />
@@ -45,6 +46,16 @@
           <label>
             <span class="input-label">{{ t('admin.promptCache.minMargin') }}</span>
             <input v-model.number="subsidies[model].min_margin_percent" type="number" min="0" max="100" step="1" required class="input" data-testid="cache-subsidy-margin" />
+          </label>
+          <label>
+            <span class="input-label">{{ t('admin.promptCache.missingAttribution') }}</span>
+            <input
+              :value="subsidies[model].missing_attribution_percent"
+              type="number" min="0" max="100" step="1" placeholder="0"
+              class="input"
+              data-testid="cache-subsidy-missing-attribution"
+              @input="setMissingAttribution(model, $event)"
+            />
           </label>
         </div>
       </div>
@@ -86,7 +97,19 @@ const lastSaved = ref(settingsKey(promptCacheModels(props.account?.extra), cache
 const dirty = computed(() => props.settingsChanged || lastSaved.value !== settingsKey(models.value, subsidies.value))
 
 function settingsKey(selected: string[], rules: CacheSubsidies) {
-  return JSON.stringify(selected.map(model => [model, rules[model]?.limit_percent, rules[model]?.min_margin_percent]))
+  return JSON.stringify(selected.map(model => [
+    model,
+    rules[model]?.limit_percent,
+    rules[model]?.min_margin_percent,
+    rules[model]?.missing_attribution_percent ?? 0
+  ]))
+}
+
+function setMissingAttribution(model: string, event: Event) {
+  const value = (event.target as HTMLInputElement).valueAsNumber
+  const rule = subsidies.value[model]
+  if (Number.isNaN(value)) delete rule.missing_attribution_percent
+  else rule.missing_attribution_percent = value
 }
 
 const hasSubsidy = (model: string) => Object.prototype.hasOwnProperty.call(subsidies.value, model)

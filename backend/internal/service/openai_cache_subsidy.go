@@ -46,7 +46,7 @@ func (g *openAICacheGrant) apply(price *openAIUsagePrice, account *Account, toke
 	var selected *CostBreakdown
 	var selectedBefore *float64
 	// 每档只把普通输入移到缓存读取桶。长上下文、渠道和高峰价仍走同一个计费函数。
-	cached := g.attribution.subsidizedCachedTokens(g.rule.limitPercent, func(candidate int) bool {
+	cached := g.attribution.subsidizedCachedTokens(g.rule, func(candidate int) bool {
 		usage := tokens
 		usage.InputTokens -= candidate - tokens.CacheReadTokens
 		usage.CacheReadTokens = candidate

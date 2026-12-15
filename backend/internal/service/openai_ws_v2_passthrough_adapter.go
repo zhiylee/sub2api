@@ -979,6 +979,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		interTurnStarted:     make(chan struct{}, 1),
 		restoreResponseModel: func(payload []byte) []byte {
 			eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
+			if openAIWSMessageShouldParseUsage(eventType, payload) {
+				_, upstreamModel := usageMeta.turnModels("")
+				payload = openAIClientProgressUsage(account, upstreamModel, eventType, payload)
+			}
 			if !openAIWSEventMayContainModel(eventType) {
 				return payload
 			}

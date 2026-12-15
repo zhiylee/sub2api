@@ -2565,8 +2565,8 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				firstTokenMs = &ms
 			}
 			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
-			if !sawFailedEvent && openAICacheSuccessEvent(eventType) {
-				if out := s.applyHTTPCacheBilling(c, dataBytes, usage, imageCounter.Count()); !bytes.Equal(out, dataBytes) {
+			if !sawFailedEvent {
+				if out := s.applySSECacheBilling(c, eventType, dataBytes, usage, imageCounter.Count()); !bytes.Equal(out, dataBytes) {
 					line = "data: " + string(out)
 				}
 			}
@@ -2852,6 +2852,7 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 	}
 	imageCount := countOpenAIImageOutputsFromSSEBody(bodyText)
 	if ok && openAICacheSuccessEvent(terminalType) {
+		body = httpCacheBilling(c).withTerminalUsage(body, terminalPayload)
 		body = s.applyHTTPCacheBilling(c, body, usage, imageCount)
 	}
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {

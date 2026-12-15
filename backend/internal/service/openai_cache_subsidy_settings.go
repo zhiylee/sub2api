@@ -10,7 +10,7 @@ import (
 const OpenAICacheSubsidyExtraKey = "openai_cache_subsidy"
 
 type openAICacheSubsidy struct {
-	limitPercent, minMarginPercent int
+	limitPercent, minMarginPercent, missingAttributionPercent int
 }
 
 // 缺少毛利率不能按 0 处理。界面提供默认值，存量或异常配置一律不自动开启。
@@ -31,8 +31,16 @@ func openAICacheSubsidyRule(value any) (openAICacheSubsidy, bool) {
 		return -1
 	}
 	m, _ := value.(map[string]any)
-	rule := openAICacheSubsidy{percent(m["limit_percent"]), percent(m["min_margin_percent"])}
-	return rule, rule.limitPercent >= 1 && rule.limitPercent <= 100 && rule.minMarginPercent >= 0 && rule.minMarginPercent <= 100
+	rule := openAICacheSubsidy{
+		limitPercent:     percent(m["limit_percent"]),
+		minMarginPercent: percent(m["min_margin_percent"]),
+	}
+	if v, ok := m["missing_attribution_percent"]; ok {
+		rule.missingAttributionPercent = percent(v)
+	}
+	return rule, rule.limitPercent >= 1 && rule.limitPercent <= 100 &&
+		rule.minMarginPercent >= 0 && rule.minMarginPercent <= 100 &&
+		rule.missingAttributionPercent >= 0 && rule.missingAttributionPercent <= 100
 }
 
 func validateOpenAIBillingExtra(extra map[string]any) error {
@@ -51,7 +59,7 @@ func validateOpenAIBillingExtra(extra map[string]any) error {
 	for model, rule := range rules {
 		key := openAIPromptCacheModelID(model)
 		if _, valid := openAICacheSubsidyRule(rule); !valid || key == "" || strings.TrimSpace(model) != model || strings.ContainsAny(model, "*\r\n") {
-			return infraerrors.BadRequest("OPENAI_CACHE_SUBSIDY_INVALID", "Expected an exact model, integer limit_percent (1–100) and min_margin_percent (0–100)")
+			return infraerrors.BadRequest("OPENAI_CACHE_SUBSIDY_INVALID", "Expected an exact model, integer limit_percent (1–100), min_margin_percent (0–100) and optional missing_attribution_percent (0–100)")
 		}
 		if seen[key] {
 			return infraerrors.BadRequest("OPENAI_CACHE_SUBSIDY_INVALID", "Duplicate cache subsidy for model "+key)
