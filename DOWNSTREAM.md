@@ -13,7 +13,7 @@
 ## 当前基线
 
 - 官方正式版为 `v0.2.29`，提交为 `b0d97176144fddc6e860a011bb43e10397650165`。 [官方 Release](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.29)
-- 集成分支为 `release/0.2.29`，二开版本为 `0.2.29-zy.4`，发布 tag 为 `v0.2.29-zy.4`。
+- 集成分支为 `release/0.2.29`，二开版本为 `0.2.29-zy.5`，发布 tag 为 `v0.2.29-zy.5`。
 - 二开来源为 `release/0.2.28` 的 `70484ffdc`，包含 `v0.2.28-zy.2` 之后的 Linux 发布配置。
 
 ## 提交组织
@@ -135,4 +135,4 @@ bash deploy/tests/install-github-token-test.sh
 
 在线升级前端回归已接入 `make test-frontend-critical`，发布和安装脚本回归已接入 CI。
 
-本次升级信息见 [v0.2.29-zy.4 发布说明](deploy/releases/v0.2.29-zy.4.md)。
+本次升级信息见 [v0.2.29-zy.5 发布说明](deploy/releases/v0.2.29-zy.5.md)。
