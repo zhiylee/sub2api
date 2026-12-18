@@ -301,8 +301,8 @@ const (
 // 自定义错误码开启时覆盖后续所有逻辑（包括临时不可调度）。
 func (s *RateLimitService) CheckErrorPolicy(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) ErrorPolicyResult {
 	ctx = withTempUnschedulableModel(ctx, requestedModel)
-	if account.IsCustomErrorCodesEnabled() {
-		if account.ShouldHandleErrorCode(statusCode) {
+	if enabled, shouldHandle := account.customErrorCodeDecision(statusCode); enabled {
+		if shouldHandle {
 			return ErrorPolicyMatched
 		}
 		slog.Info("account_error_code_skipped", "account_id", account.ID, "status_code", statusCode)
@@ -335,7 +335,7 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 	// Team 联动熔断必须先于池模式/自定义错误码/临时不可调度的各类早退；
 	// 同请求内与 fastpath 调用点的重复触发由方法内去重吸收。
 	s.maybeHandleOpenAITeamLinkedError(ctx, account, statusCode, responseBody)
-	customErrorCodesEnabled := account.IsCustomErrorCodesEnabled()
+	customErrorCodesEnabled, shouldHandleErrorCode := account.customErrorCodeDecision(statusCode)
 
 	// 池模式默认不标记本地账号状态；但管理员显式配置的临时不可调度规则优先。
 	// 401 只在非凭据级且命中显式模型级规则时由规则处理，其余保留池模式现有的认证处理。
@@ -350,7 +350,7 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 
 	// apikey 类型账号：检查自定义错误码配置
 	// 如果启用且错误码不在列表中，则不处理（不停止调度、不标记限流/过载）
-	if !account.ShouldHandleErrorCode(statusCode) {
+	if !shouldHandleErrorCode {
 		slog.Info("account_error_code_skipped", "account_id", account.ID, "status_code", statusCode)
 		return false
 	}
@@ -2434,10 +2434,8 @@ func (s *RateLimitService) HandleTempUnschedulable(ctx context.Context, account 
 	if account == nil {
 		return false
 	}
-	if account.IsPoolMode() && !account.IsCustomErrorCodesEnabled() {
-		return false
-	}
-	if !account.ShouldHandleErrorCode(statusCode) {
+	customErrorCodesEnabled, shouldHandleErrorCode := account.customErrorCodeDecision(statusCode)
+	if !shouldHandleErrorCode || (account.IsPoolMode() && !customErrorCodesEnabled) {
 		return false
 	}
 	ctx = withTempUnschedulableModel(ctx, requestedModel)
@@ -2644,7 +2642,8 @@ func (s *RateLimitService) HandleUpstreamModelNotFound(ctx context.Context, acco
 	if s == nil || account == nil || s.accountRepo == nil {
 		return false
 	}
-	if !account.ShouldHandleErrorCode(statusCode) {
+	customErrorCodesEnabled, shouldHandleErrorCode := account.customErrorCodeDecision(statusCode)
+	if !shouldHandleErrorCode {
 		return false
 	}
 	var cooldown time.Duration
@@ -2666,7 +2665,7 @@ func (s *RateLimitService) HandleUpstreamModelNotFound(ctx context.Context, acco
 	if shouldSkipCodexPlanGatedImageModelCooldown(ctx, reason, requestedModel, modelKey) {
 		return true
 	}
-	if account.IsPoolMode() && !account.IsCustomErrorCodesEnabled() {
+	if account.IsPoolMode() && !customErrorCodesEnabled {
 		// Pool mode only skips the default cooldown. A temporary-unschedulable
 		// rule the admin configured explicitly still applies, matching the
 		// pool-mode branch of HandleUpstreamError.

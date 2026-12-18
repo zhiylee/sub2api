@@ -1103,6 +1103,17 @@ export default {
         securityWarning: '警告：此密钥拥有完整的管理员权限，请妥善保管。',
         usage: '使用方法：在请求头中添加 x-api-key: <your-admin-api-key>'
       },
+      accountErrorPolicyDefaults: {
+        title: '账号错误处理默认值',
+        description: '输入 100–599 的 HTTP 状态码，用英文逗号分隔。',
+        retryCodes: '同账号重试状态码',
+        retryCodesHint: '用于继承系统默认值的池模式账号。留空使用 401、403、429。',
+        customErrorCodes: '自定义错误码',
+        customErrorCodesHint: '用于继承系统默认值的 API Key 账号。留空时这些账号不启用自定义错误码。',
+        invalidCodes: '每一项都必须是 100–599 之间的三位整数。',
+        loadFailed: '加载账号错误处理默认值失败',
+        saveFailed: '保存账号错误处理默认值失败'
+      },
       overloadCooldown: {
         title: '529 过载冷却',
         description: '配置上游返回 529（过载）时的账号调度暂停策略',
