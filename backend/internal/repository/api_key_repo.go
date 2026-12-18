@@ -702,6 +702,9 @@ func apiKeyListOrder(params pagination.PaginationParams) []func(*entsql.Selector
 // SearchAPIKeys searches API keys by user ID and/or keyword (name)
 func (r *apiKeyRepository) SearchAPIKeys(ctx context.Context, userID int64, keyword string, limit int) ([]service.APIKey, error) {
 	q := r.activeQuery()
+	if predicate := usageUserScopePredicate(ctx, apikey.FieldUserID); predicate != nil {
+		q = q.Where(predicate)
+	}
 	if userID > 0 {
 		q = q.Where(apikey.UserIDEQ(userID))
 	}

@@ -15,6 +15,7 @@ import type {
   UserBreakdownItem,
   UsageRequestType
 } from '@/types'
+import type { UsageUserScope } from './usage'
 
 /**
  * Get dashboard statistics
@@ -81,6 +82,7 @@ export interface ModelStatsParams {
   start_date?: string
   end_date?: string
   user_id?: number
+  usage_scope?: UsageUserScope
   api_key_id?: number
   model?: string
   model_source?: 'requested' | 'upstream' | 'mapping'
@@ -130,6 +132,7 @@ export interface GroupStatsResponse {
 }
 
 export interface DashboardSnapshotV2Params extends TrendParams {
+  usage_scope?: UsageUserScope
   include_stats?: boolean
   include_trend?: boolean
   include_model_stats?: boolean
@@ -177,6 +180,7 @@ export interface UserBreakdownParams {
   sort_by?: 'total_tokens' | 'input_tokens' | 'output_tokens' | 'cache_tokens' | 'requests' | 'cost' | 'actual_cost'
   // Additional filter conditions
   user_id?: number
+  usage_scope?: UsageUserScope
   api_key_id?: number
   account_id?: number
   request_type?: UsageRequestType
