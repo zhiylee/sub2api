@@ -107,10 +107,12 @@ def generate_config(args):
         data['before'] = {'hooks': []}
         data['builds'] = [{'id': 'sub2api', 'skip': True}]
         data['archives'] = []
-        extra = [{'glob': 'release-input/sub2api_*.tar.gz'}, {'glob': 'release-input/sub2api_*.zip'}]
         if args.simple:
             data['checksum'] = {'disable': True}
         else:
+            extra = [{'glob': 'release-input/sub2api_*.tar.gz'}]
+            if any(target['goos'] == 'windows' for target in targets()):
+                extra.append({'glob': 'release-input/sub2api_*.zip'})
             data['release']['extra_files'] = extra
             data['checksum'] = {'name_template': 'checksums.txt', 'algorithm': 'sha256', 'extra_files': extra}
         downstream_release.configure_publication(data, os.environ.get('RELEASE_VERSION', ''), args.simple)
