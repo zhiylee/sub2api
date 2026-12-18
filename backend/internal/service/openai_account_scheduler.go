@@ -525,11 +525,6 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 	}
 
 	accountID := req.StickyAccountID
-	clearBinding := func() {
-		if !req.PreserveStickyBinding {
-			_ = s.service.deleteStickySessionAccountID(ctx, req.GroupID, sessionHash)
-		}
-	}
 	if accountID <= 0 {
 		var err error
 		accountID, err = s.service.getStickySessionAccountID(ctx, req.GroupID, sessionHash)
@@ -537,8 +532,22 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 			return nil, false, nil
 		}
 	}
+	return s.selectByBoundAccount(ctx, req, accountID, sessionHash)
+}
+
+func (s *defaultOpenAIAccountScheduler) selectByBoundAccount(
+	ctx context.Context,
+	req OpenAIAccountScheduleRequest,
+	accountID int64,
+	sessionHash string,
+) (*AccountSelectionResult, bool, error) {
 	if accountID <= 0 {
 		return nil, false, nil
+	}
+	clearBinding := func() {
+		if !req.PreserveStickyBinding {
+			_ = s.service.deleteStickySessionAccountID(ctx, req.GroupID, sessionHash)
+		}
 	}
 	if req.ExcludedIDs != nil {
 		if _, excluded := req.ExcludedIDs[accountID]; excluded {
@@ -1876,6 +1885,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 		if isOpenAIVideoReadModelUnsupportedForAccount(ctx, schedChannelSvc, req.GroupID, account, req.RequestedModel) {
 			return false, "video_read_spark_unsupported"
 		}
+	}
+	if !matchesOpenAIAlphaSearchProbeTier(ctx, account, req.RequiredCapability) {
+		return false, "alpha_search_unconfirmed"
 	}
 	if vetoed, reason := openAIImageSizeVetoReason(ctx, account); vetoed {
 		return false, reason

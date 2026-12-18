@@ -397,8 +397,8 @@ func TestOllamaCloudUsagePlatformsMirror(t *testing.T) {
 }
 
 // 语义等价性：平台放开后，普通（非 ollama）kimi apikey 账号改凭证会从通用
-// apikey 分支落到 Ollama 分支——多减三个它本来就不存在的 ollama 键。分支必须
-// 仍然清掉 probe 快照，且不得减其它任何 extra 键。
+// apikey 分支落到 Ollama 分支。两个分支都会清掉探测快照，Ollama 分支还会清理
+// 三个在普通 kimi 账号上不存在的 Ollama 键。手动探测设置要保留。
 func TestUpdateCredentialsPlainCNAPIKeyAccountCleanupStaysSemanticallyEquivalent(t *testing.T) {
 	var capturedSQL string
 	matcher := sqlmock.QueryMatcherFunc(func(expectedSQL, actualSQL string) error {
@@ -431,9 +431,10 @@ func TestUpdateCredentialsPlainCNAPIKeyAccountCleanupStaysSemanticallyEquivalent
 	require.Contains(t, query,
 		"platform IN ("+ollamaCloudUsagePlatformsSQL+") AND type = 'apikey' AND credentials IS DISTINCT FROM $1::jsonb")
 	require.Contains(t, query,
-		"THEN COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'ollama_cloud_usage_session' - 'ollama_cloud_usage_auto_refresh' - 'ollama_cloud_usage_snapshot'")
+		"THEN COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'openai_alpha_search_probe' - 'ollama_cloud_usage_session' - 'ollama_cloud_usage_auto_refresh' - 'ollama_cloud_usage_snapshot'")
 	require.NotContains(t, query, "- 'upstream_billing_probe_enabled'")
 	require.NotContains(t, query, "- 'upstream_billing_rate_sync_enabled'")
+	require.NotContains(t, query, "- 'openai_alpha_search_mode'")
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

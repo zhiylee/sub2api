@@ -1008,6 +1008,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		if slotResult != openAISlotAcquireOK {
 			return
 		}
+		if !needsResponses {
+			h.gatewayService.RecordOpenAIAlphaSearchConversationAccount(c.Request.Context(), c, apiKey.GroupID, sessionHashBody, selection.Account)
+		}
 
 		// Forward request
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
@@ -3587,6 +3590,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		// 已打开的连接生效。
 		var turnBillingAPIKeys openAIWSTurnBillingAPIKeys
 		turnRequestModel := wsAttemptModel
+		var conversationTurnPayload []byte
 		// Passthrough ingress does not invoke BeforeTurn for the first frame.
 		if err := checkSimpleModeTurnBilling(wsAttemptCtx); err != nil {
 			closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "billing check failed")
@@ -3646,6 +3650,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					writeSecurityAuditWSError(ctx, wsConn, decision)
 					return service.NewOpenAIWSClientCloseError(securityAuditWSCloseStatus(decision), securityAuditWSCloseReason(decision), nil)
 				}
+				conversationTurnPayload = payload
 				return nil
 			},
 			MapRequestModel: func(turn int, originalModel string) (string, error) {
@@ -3720,7 +3725,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				}
 				currentUserRelease = wrapReleaseOnDone(ctx, userReleaseFunc)
 				currentAccountRelease = wrapReleaseOnDone(ctx, accountReleaseFunc)
-				return checkSimpleModeTurnBilling(wsAttemptCtx)
+				if err := checkSimpleModeTurnBilling(wsAttemptCtx); err != nil {
+					return err
+				}
+				h.gatewayService.RecordOpenAIAlphaSearchConversationAccount(turnCtx, c, apiKey.GroupID, conversationTurnPayload, account)
+				conversationTurnPayload = nil
+				return nil
 			},
 			AfterTurn: func(turn int, result *service.OpenAIForwardResult, turnErr error) {
 				turnStart := getTurnStart(turn)
@@ -3846,6 +3856,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			// Each proxy attempt starts at turn 1, and wsFirstMessage may carry
 			// a failover continuation payload rather than the initial frame.
 			resetCyberTurnBodies(wsFirstMessage)
+			h.gatewayService.RecordOpenAIAlphaSearchConversationAccount(wsAttemptCtx, c, apiKey.GroupID, wsFirstMessage, account)
 			err := h.gatewayService.ProxyResponsesWebSocketFromClient(wsAttemptCtx, c, wsConn, account, token, wsFirstMessage, hooks)
 			if err == nil {
 				reqLog.Info("openai.websocket_ingress_closed", zap.Int64("account_id", account.ID))

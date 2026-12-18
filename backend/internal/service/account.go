@@ -121,7 +121,7 @@ const (
 	OpenAIEndpointCapabilityCodexVideoRead OpenAIEndpointCapability = "codex_video_read"
 )
 
-const openAIEndpointCapabilitiesCredentialKey = "openai_capabilities"
+const OpenAIEndpointCapabilitiesCredentialKey = "openai_capabilities"
 
 // GrokMediaEligibleExtraKey is an optional per-account override stored in
 // accounts.extra. true forces media routing on, false disables it, and an
@@ -2155,8 +2155,11 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 		// chatgpt.com/backend-api/codex/alpha/search，API key 走
 		// {base_url}/v1/alpha/search（见 openAIAlphaSearchURL），两类账号
 		// 都可承接独立搜索请求。上游不支持该端点时由转发层 failover 兜底。
-		if a.Type != AccountTypeOAuth && a.Type != AccountTypeAPIKey {
+		if !SupportsOpenAIAlphaSearchMode(a.Platform, a.Type) || a.OpenAIAlphaSearchMode() == OpenAIAlphaSearchModeDisabled {
 			return false
+		}
+		if a.Type == AccountTypeAPIKey {
+			return !a.OpenAIAlphaSearchProbe().ExcludesAccount(time.Now())
 		}
 	case OpenAIEndpointCapabilityEmbeddings:
 		if a.Type != AccountTypeAPIKey {
@@ -2232,7 +2235,7 @@ func (a *Account) openAIEndpointCapabilitySet() (map[string]bool, bool) {
 	if a == nil || a.Credentials == nil {
 		return nil, false
 	}
-	raw, found := a.Credentials[openAIEndpointCapabilitiesCredentialKey]
+	raw, found := a.Credentials[OpenAIEndpointCapabilitiesCredentialKey]
 	if !found || raw == nil {
 		return nil, false
 	}

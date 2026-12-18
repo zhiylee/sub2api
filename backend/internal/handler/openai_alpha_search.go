@@ -122,8 +122,25 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 	}
 	defer inflightDone()
 
-	searchID := strings.TrimSpace(gjson.GetBytes(body, "id").String())
-	sessionHash := h.gatewayService.GenerateSessionHashWithFallback(c, nil, searchID)
+	var searchID string
+	if field := gjson.GetBytes(body, "id"); field.Type == gjson.String {
+		searchID = field.String()
+	}
+	sessionHash := service.GenerateOpenAIAlphaSearchSessionHash(c, searchID)
+	ownerAccountID, err := h.gatewayService.OpenAIAlphaSearchSessionAccount(c.Request.Context(), apiKey.GroupID, sessionHash)
+	if err != nil {
+		reqLog.Warn("openai_alpha_search.read_session_failed", zap.Error(err))
+		h.errorResponse(c, http.StatusServiceUnavailable, "alpha_search_session_unavailable", "Search session is temporarily unavailable")
+		return
+	}
+	if ownerAccountID == 0 && service.OpenAIAlphaSearchUsesUpstreamReference(body) {
+		h.errorResponse(c, http.StatusConflict, "alpha_search_reference_unavailable", "Search result reference has expired or its session is unavailable. Start a new search.")
+		return
+	}
+	var preferredAccountID int64
+	if ownerAccountID == 0 {
+		preferredAccountID = h.gatewayService.LookupOpenAIAlphaSearchConversationAccount(c.Request.Context(), c, apiKey.GroupID, body)
+	}
 	profitVetoCount := 0
 	failedAccountIDs := make(map[int64]struct{})
 	sameAccountRetryCount := make(map[int64]int)
@@ -138,23 +155,23 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 	c.Request = c.Request.WithContext(asPricingCtx)
 
 	for {
-		selection, _, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
+		conversationAccountID := preferredAccountID
+		preferredAccountID = 0
+		selection, err := h.gatewayService.SelectAccountForAlphaSearch(
 			c.Request.Context(),
 			apiKey.GroupID,
-			"",
-			sessionHash,
 			requestedModel,
 			failedAccountIDs,
-			service.OpenAIUpstreamTransportHTTPSSE,
-			service.OpenAIEndpointCapabilityAlphaSearch,
-			false,
-			false,
-			false,
-			service.PlatformOpenAI,
+			ownerAccountID,
+			conversationAccountID,
 		)
 		if err != nil || selection == nil || selection.Account == nil {
 			if failoverClientGone(c) {
 				reqLog.Info("openai_alpha_search.account_select_aborted_client_disconnected", zap.Error(err))
+				return
+			}
+			if ownerAccountID > 0 {
+				h.errorResponse(c, http.StatusServiceUnavailable, "alpha_search_session_unavailable", "The account for this search session is temporarily unavailable")
 				return
 			}
 			if len(failedAccountIDs) == 0 {
@@ -178,8 +195,13 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			return
 		}
 		setOpsSelectedAccount(c, account.ID, account.Platform)
-		accountRelease, slotResult := h.acquireResponsesAccountSlot(c, apiKey.GroupID, sessionHash, selection, false, &streamStarted, reqLog)
+		// Search owns its binding only after a valid result has completed.
+		accountRelease, slotResult := h.acquireResponsesAccountSlot(c, apiKey.GroupID, "", selection, false, &streamStarted, reqLog)
 		if slotResult == openAISlotAcquireProfitVetoed {
+			if ownerAccountID > 0 {
+				h.errorResponse(c, http.StatusServiceUnavailable, "alpha_search_session_unavailable", "The account for this search session is temporarily unavailable")
+				return
+			}
 			// 利润终检否决：排除该账号重新选号；否决次数达上限则按无可用账号终止。
 			if !recordOpenAIProfitVeto(failedAccountIDs, account.ID, &profitVetoCount) {
 				h.handleOpenAIProfitVetoExhausted(c, streamStarted, reqLog, profitVetoCount)
@@ -190,6 +212,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 		if slotResult != openAISlotAcquireOK {
 			return
 		}
+		account = selection.Account
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
 		writerSizeBeforeForward := c.Writer.Size()
 		forwardStart := time.Now()
@@ -198,15 +221,27 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			if accountRelease != nil {
 				defer accountRelease()
 			}
-			return h.gatewayService.ForwardAlphaSearch(c.Request.Context(), c, account, forwardBody)
+			return h.gatewayService.ForwardAlphaSearch(c.Request.Context(), c, account, forwardBody, func() error {
+				return h.gatewayService.BindOpenAIAlphaSearchSession(c.Request.Context(), apiKey.GroupID, sessionHash, account.ID)
+			})
 		}()
 		service.SetOpsLatencyMs(c, service.OpsResponseLatencyMsKey, time.Since(forwardStart).Milliseconds())
 
 		if err == nil {
-			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), true, nil)
 			if result != nil {
+				h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), true, nil)
 				h.recordAlphaSearchUsage(c, apiKey, account, subscription, channelMapping, requestedModel, body, result, subject.UserID)
 			}
+			return
+		}
+
+		if errors.Is(err, service.ErrOpenAIAlphaSearchSessionConflict) {
+			h.errorResponse(c, http.StatusConflict, "alpha_search_session_conflict", "Another request completed this search session first. Retry the search.")
+			return
+		}
+		if errors.Is(err, service.ErrOpenAIAlphaSearchSessionCacheUnavailable) {
+			reqLog.Warn("openai_alpha_search.bind_session_failed", zap.Error(err))
+			h.errorResponse(c, http.StatusServiceUnavailable, "alpha_search_session_unavailable", "Search session is temporarily unavailable")
 			return
 		}
 
@@ -224,7 +259,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			return
 		}
 
-		if failoverErr.Reason != service.OpenAIAlphaSearchRejectedReason {
+		if failoverErr.ShouldReportAccountScheduleFailure() {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), false, nil, err)
 		}
 		if c.Writer.Size() != writerSizeBeforeForward {
@@ -238,7 +273,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			)
 			return
 		}
-		if failoverErr.RetryableOnSameAccount {
+		if failoverErr.RetryableOnSameAccount && account.ID != conversationAccountID {
 			retryLimit := account.GetPoolModeRetryCount()
 			if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
 				sameAccountRetryCount[account.ID]++
@@ -259,6 +294,10 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 				}
 				continue
 			}
+		}
+		if ownerAccountID > 0 {
+			h.handleFailoverExhausted(c, failoverErr, false)
+			return
 		}
 		h.gatewayService.RecordOpenAIAccountSwitch()
 		failedAccountIDs[account.ID] = struct{}{}

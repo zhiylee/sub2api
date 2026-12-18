@@ -78,7 +78,7 @@ func TestForwardAlphaSearchOAuthPreservesWire(t *testing.T) {
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -149,7 +149,7 @@ func TestForwardAlphaSearchPATUsesResponsesWebSearchFallback(t *testing.T) {
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -232,7 +232,7 @@ func TestForwardAlphaSearchPATBackfillsMissingChatGPTAccountMetadata(t *testing.
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -277,7 +277,7 @@ func TestForwardAlphaSearchAPIKeyMapsModelAndFailsOverOnBadRequest(t *testing.T)
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
@@ -315,7 +315,7 @@ func TestForwardAlphaSearchReturnsFailoverBeforeWriting(t *testing.T) {
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
@@ -361,7 +361,7 @@ func TestForwardAlphaSearchSetupToken429CarriesSameAccountRetryWindow(t *testing
 	}
 	startedAt := time.Now()
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
@@ -400,7 +400,7 @@ func TestForwardAlphaSearchAccessStateUsesTypedFailover(t *testing.T) {
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.Nil(t, result)
 	assertOpenAIAlphaSearchAccessStateFailover(t, err, "req_alpha_access_state")
@@ -436,7 +436,7 @@ func TestForwardAlphaSearchPATFallbackAccessStateUsesTypedFailover(t *testing.T)
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.Nil(t, result)
 	assertOpenAIAlphaSearchAccessStateFailover(t, err, "req_alpha_pat_access_state")
@@ -491,7 +491,7 @@ func TestForwardAlphaSearchUnauthorizedDoesNotMarkAccountError(t *testing.T) {
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
@@ -534,7 +534,7 @@ func TestForwardAlphaSearchPATResponsesFallbackUnauthorizedDoesNotMarkAccountErr
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
@@ -582,12 +582,13 @@ func TestForwardAlphaSearchAPIKeyEndpointNotFoundFailsOver(t *testing.T) {
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusNotFound, failoverErr.StatusCode)
+	require.False(t, failoverErr.ShouldReportAccountScheduleFailure())
 	require.Zero(t, repo.setErrorCalls)
 	require.Empty(t, repo.lastError)
 	require.False(t, c.Writer.Written())
@@ -620,7 +621,7 @@ func TestForwardAlphaSearchOAuthNotFoundPassesThrough(t *testing.T) {
 		},
 	}
 
-	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	require.NoError(t, err)
 	require.Nil(t, result)
@@ -686,12 +687,13 @@ func TestForwardAlphaSearchLiteratureSearchForbiddenDoesNotPenalizeAccount(t *te
 			}
 			account := &Account{ID: 45, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1, Credentials: tc.credentials}
 
-			result, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+			result, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 			require.Nil(t, result)
 			var failoverErr *UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr, "the request may still succeed on another account")
 			require.Equal(t, http.StatusForbidden, failoverErr.StatusCode)
+			require.False(t, failoverErr.ShouldReportAccountScheduleFailure())
 			require.Zero(t, repo.setErrorCalls, "a tool-level 403 must not mark the account as errored")
 			require.Empty(t, repo.lastError)
 			require.Equal(t, tc.wantURL, upstream.lastReq.URL.String())
@@ -723,7 +725,7 @@ func TestForwardAlphaSearchAccessStateForbiddenStillMarksAccount(t *testing.T) {
 	}
 	account := &Account{ID: 46, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1, Credentials: map[string]any{"access_token": "oauth-token", "chatgpt_account_id": "chatgpt-account"}}
 
-	_, err := service.ForwardAlphaSearch(context.Background(), c, account, body)
+	_, err := service.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
@@ -753,11 +755,11 @@ func TestIsOpenAIAlphaSearchEndpointUnsupported(t *testing.T) {
 	apiKey := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 	oauth := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 
-	require.True(t, isOpenAIAlphaSearchEndpointUnsupported(apiKey, http.StatusNotFound))
-	require.True(t, isOpenAIAlphaSearchEndpointUnsupported(apiKey, http.StatusMethodNotAllowed))
-	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(apiKey, http.StatusBadRequest))
-	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(oauth, http.StatusNotFound))
-	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(nil, http.StatusNotFound))
+	require.True(t, isOpenAIAlphaSearchEndpointUnsupported(apiKey, http.StatusNotFound, "", nil))
+	require.True(t, isOpenAIAlphaSearchEndpointUnsupported(apiKey, http.StatusMethodNotAllowed, "", nil))
+	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(apiKey, http.StatusBadRequest, "", nil))
+	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(oauth, http.StatusNotFound, "", nil))
+	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(nil, http.StatusNotFound, "", nil))
 }
 
 func newAlphaSearchAPIKeyBadRequestFixture(t *testing.T, upstreamBody string) (*OpenAIGatewayService, *alphaSearchAccountStateRepo, *Account, *gin.Context, *httptest.ResponseRecorder, []byte) {
@@ -795,7 +797,7 @@ func TestForwardAlphaSearchAPIKeyBadRequestAccessStateKeepsMainSideEffects(t *te
 	upstreamBody := `{"error":{"code":"organization_disabled","message":"Organization has been disabled"}}`
 	svc, repo, account, c, _, body := newAlphaSearchAPIKeyBadRequestFixture(t, upstreamBody)
 
-	result, err := svc.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := svc.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
@@ -817,7 +819,7 @@ func TestForwardAlphaSearchAPIKeyBadRequestRequestScopedPassesThrough(t *testing
 		t.Run(tt.name, func(t *testing.T) {
 			svc, repo, account, c, recorder, body := newAlphaSearchAPIKeyBadRequestFixture(t, tt.body)
 
-			result, err := svc.ForwardAlphaSearch(context.Background(), c, account, body)
+			result, err := svc.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 			require.NoError(t, err, "request-scoped 400 must not rotate accounts")
 			require.Nil(t, result)
@@ -832,7 +834,7 @@ func TestForwardAlphaSearchAPIKeyBadRequestUnrecognizedFailsOverWithoutAccountSt
 	upstreamBody := `{"error":{"code":"unsupported_endpoint","message":"alpha search is not available"}}`
 	svc, repo, account, c, _, body := newAlphaSearchAPIKeyBadRequestFixture(t, upstreamBody)
 
-	result, err := svc.ForwardAlphaSearch(context.Background(), c, account, body)
+	result, err := svc.ForwardAlphaSearch(context.Background(), c, account, body, nil)
 
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
