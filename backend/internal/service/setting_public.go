@@ -515,6 +515,7 @@ type ModelPlazaRuntime struct {
 	Enabled     bool
 	RequireAuth bool
 	Description string
+	Calculator  ModelPlazaCalculatorSettings
 }
 
 // GetModelPlazaRuntime reads the model-plaza feature switches directly from the
@@ -525,6 +526,7 @@ func (s *SettingService) GetModelPlazaRuntime(ctx context.Context) ModelPlazaRun
 		SettingKeyModelPlazaEnabled,
 		SettingKeyModelPlazaRequireAuth,
 		SettingKeyModelPlazaDescription,
+		SettingKeyModelPlazaCalculator,
 	})
 	if err != nil {
 		return ModelPlazaRuntime{Enabled: false}
@@ -533,6 +535,7 @@ func (s *SettingService) GetModelPlazaRuntime(ctx context.Context) ModelPlazaRun
 		Enabled:     vals[SettingKeyModelPlazaEnabled] == "true",
 		RequireAuth: vals[SettingKeyModelPlazaRequireAuth] == "true",
 		Description: vals[SettingKeyModelPlazaDescription],
+		Calculator:  parsePlazaCalculatorSettings(vals[SettingKeyModelPlazaCalculator]),
 	}
 }
 

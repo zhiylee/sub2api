@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 
 import HomeView from '../HomeView.vue'
+import PriceCalculatorButton from '@/components/modelPlaza/PriceCalculatorButton.vue'
 
 const { appStore, authStore } = vi.hoisted(() => ({
   appStore: {
@@ -139,6 +140,7 @@ describe('HomeView compact mode', () => {
     })
 
     expect(modelPlazaDestination(wrapper)).toBe('/model-plaza')
+    expect(wrapper.findComponent(PriceCalculatorButton).exists()).toBe(true)
   })
 
   it('hides the model plaza link from anonymous visitors when sign-in is required', () => {
@@ -149,6 +151,7 @@ describe('HomeView compact mode', () => {
     })
 
     expect(modelPlazaDestination(wrapper)).toBeUndefined()
+    expect(wrapper.findComponent(PriceCalculatorButton).exists()).toBe(false)
   })
 
   it('shows the model plaza link to authenticated visitors when sign-in is required', () => {
@@ -161,6 +164,7 @@ describe('HomeView compact mode', () => {
     })
 
     expect(modelPlazaDestination(wrapper)).toBe('/model-plaza')
+    expect(wrapper.findComponent(PriceCalculatorButton).exists()).toBe(true)
   })
 
   it('shows the model plaza link in the default home header', () => {
@@ -170,6 +174,7 @@ describe('HomeView compact mode', () => {
     })
 
     expect(modelPlazaDestination(wrapper)).toBe('/model-plaza')
+    expect(wrapper.findComponent(PriceCalculatorButton).exists()).toBe(true)
   })
 
   it('hides the model plaza link when the feature is disabled', () => {
@@ -180,5 +185,6 @@ describe('HomeView compact mode', () => {
     })
 
     expect(modelPlazaDestination(wrapper)).toBeUndefined()
+    expect(wrapper.findComponent(PriceCalculatorButton).exists()).toBe(false)
   })
 })

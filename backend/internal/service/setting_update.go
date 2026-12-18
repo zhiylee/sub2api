@@ -439,6 +439,14 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyModelPlazaEnabled] = strconv.FormatBool(settings.ModelPlazaEnabled)
 	updates[SettingKeyModelPlazaRequireAuth] = strconv.FormatBool(settings.ModelPlazaRequireAuth)
 	updates[SettingKeyModelPlazaDescription] = settings.ModelPlazaDescription
+	if err := settings.ModelPlazaCalculator.normalize(); err != nil {
+		return nil, err
+	}
+	calculatorJSON, err := json.Marshal(settings.ModelPlazaCalculator)
+	if err != nil {
+		return nil, fmt.Errorf("marshal model plaza calculator settings: %w", err)
+	}
+	updates[SettingKeyModelPlazaCalculator] = string(calculatorJSON)
 	updates[SettingKeyPluginManagementEnabled] = strconv.FormatBool(settings.PluginManagementEnabled)
 
 	// Affiliate (邀请返利) feature switch

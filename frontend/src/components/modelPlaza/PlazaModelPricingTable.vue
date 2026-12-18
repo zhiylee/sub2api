@@ -337,7 +337,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
-import { formatScaled, resolveIntervalPrices } from '@/utils/pricing'
+import { formatScaled, plazaTokenRate, resolveIntervalPrices } from '@/utils/pricing'
 import { platformAccentColor, platformBadgeLightClass, platformLabel } from '@/utils/platformColors'
 import {
   BILLING_MODE_TOKEN,
@@ -424,7 +424,7 @@ function hasModelRate(m: PlazaModel): boolean {
 }
 
 function tokenRate(m: PlazaModel): number {
-  return props.userRateMultiplier ?? m.group_rate_multiplier ?? props.rateMultiplier
+  return plazaTokenRate(m, props.rateMultiplier, props.userRateMultiplier)
 }
 
 function billingModeLabel(m: PlazaModel): string {

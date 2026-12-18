@@ -58,6 +58,10 @@ test-frontend:
 FRONTEND_DOWNSTREAM_VITEST := \
 	src/components/admin/account/__tests__/PromptCacheTest.spec.ts \
 	src/components/admin/account/__tests__/AccountTestModal.spec.ts \
+	src/components/admin/settings/__tests__/ModelPlazaCalculatorSettings.spec.ts \
+	src/components/modelPlaza/__tests__/PriceCalculator.spec.ts \
+	src/components/modelPlaza/__tests__/PriceCalculatorButton.spec.ts \
+	src/views/__tests__/HomeView.compact.spec.ts \
 	src/components/common/__tests__/VersionBadge.spec.ts \
 	src/composables/__tests__/useUpstreamRelease.spec.ts \
 	src/stores/__tests__/app.version.spec.ts
