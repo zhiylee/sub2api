@@ -400,7 +400,10 @@ type inflightEstimateDeps struct {
 	billing        *BillingService
 	resolver       *ModelPricingResolver
 	resolveMapping func(ctx context.Context, groupID int64, model string) ChannelMappingResult
-	userGroupRate  func(ctx context.Context, userID, groupID int64, groupDefault float64) float64
+	groupRates     *userGroupRateResolver
+	// Each video candidate already includes group forcing, global policy and
+	// customer discounts. A single empty tier means Standard, not a missing estimate.
+	videoTiers []string
 	// accountMappedModels 返回调度器可选账号对 model 的账号级映射结果（去重，不含 model 本身）。
 	// 准入时账号尚未选定，计费侧 billableModelWithFallback 会回退到实际转发模型（UpstreamModel，
 	// 即账号映射后的模型），因此这里取所有候选映射模型的最高估算。
@@ -504,18 +507,21 @@ func inflightPricingAt(ctx context.Context) time.Time {
 	return timezone.Now()
 }
 
-func (d inflightEstimateDeps) rates(ctx context.Context, apiKey *APIKey, pricingAt time.Time) (text, image float64) {
+func (d inflightEstimateDeps) rates(ctx context.Context, apiKey *APIKey, model string, pricingAt time.Time) (text, image float64, tokenRate *float64) {
 	rate := 1.0
 	if d.cfg != nil && d.cfg.Default.RateMultiplier > 0 {
 		rate = d.cfg.Default.RateMultiplier
 	}
-	if apiKey != nil && apiKey.GroupID != nil && apiKey.Group != nil {
-		rate = apiKey.Group.RateMultiplier
-		if d.userGroupRate != nil && apiKey.User != nil {
-			rate = d.userGroupRate(ctx, apiKey.User.ID, *apiKey.GroupID, rate)
-		}
+	var modelRate *float64
+	if apiKey.GroupID != nil && apiKey.Group != nil {
+		rate, modelRate = d.groupRates.resolveGroupModelRates(ctx, apiKey.Group, *apiKey.GroupID, apiKey.User.ID, model)
 	}
-	return computePeakAwareMultipliers(apiKey, rate, pricingAt)
+	text, image = computePeakAwareMultipliers(apiKey, rate, pricingAt)
+	if modelRate != nil {
+		effective := *modelRate * apiKey.Group.PeakMultiplierAt(pricingAt)
+		tokenRate = &effective
+	}
+	return text, image, tokenRate
 }
 
 func tokenCounts(cfg config.InflightReservationConfig, bodyBytes, maxTokens int) (int, int) {
@@ -577,24 +583,7 @@ func satMulInt(a, b int) int {
 
 func validCost(v float64) bool { return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-// estimateOne 估算单个候选计费模型（未乘倍率的 token 部分与按次部分分开返回，便于套用不同倍率）。
-func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, model string, req InflightEstimateRequest, textRate, imageRate float64) float64 {
-	cfg := inflightReservationCfg(d.cfg)
-	units := req.Units
-	if units <= 0 {
-		units = 1
-	}
-	var resolved *ResolvedPricing
-	if d.resolver != nil {
-		in := PricingInput{Model: model}
-		if apiKey != nil {
-			in.GroupID = apiKey.GroupID
-			in.Group = apiKey.Group
-		}
-		resolved = d.resolver.Resolve(ctx, in)
-	}
-
-	inputTokens, outputTokens := tokenCounts(cfg, req.BodyBytes, req.MaxTokens)
+func (req InflightEstimateRequest) fallbackServiceTier(apiKey *APIKey, model string) string {
 	effectiveTier := ""
 	switch normalizeBillingServiceTier(req.ServiceTier) {
 	case "ultrafast":
@@ -611,8 +600,34 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			effectiveTier = "priority"
 		}
 	}
-	useUnifiedTurnPricing := req.Turns > 1 || req.ExtraTurnBodyBytes > 0 || effectiveTier != "" || req.ReasoningEffort != ""
+	return effectiveTier
+}
+
+// estimateOne 估算单个候选计费模型（未乘倍率的 token 部分与按次部分分开返回，便于套用不同倍率）。
+func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, model string, req InflightEstimateRequest, textRate, imageRate float64, modelTokenRate *float64) float64 {
+	cfg := inflightReservationCfg(d.cfg)
+	units := req.Units
+	if units <= 0 {
+		units = 1
+	}
+	var resolved *ResolvedPricing
+	if d.resolver != nil {
+		in := PricingInput{Model: model}
+		if apiKey != nil {
+			in.GroupID = apiKey.GroupID
+			in.Group = apiKey.Group
+		}
+		resolved = d.resolver.Resolve(ctx, in)
+	}
+
+	inputTokens, outputTokens := tokenCounts(cfg, req.BodyBytes, req.MaxTokens)
+	tiers := d.videoTiers
+	if len(tiers) == 0 {
+		tiers = []string{req.fallbackServiceTier(apiKey, model)}
+	}
+	useUnifiedTurnPricing := req.Turns > 1 || req.ExtraTurnBodyBytes > 0 || tiers[0] != "" || req.ReasoningEffort != ""
 	pricingAt := inflightPricingAt(ctx)
+	tokenRate := tokenRateOr(modelTokenRate, textRate)
 	tokenCostForTurn := func(inTok, outTok int) float64 {
 		var baseCost float64
 		var pricing *ModelPricing
@@ -623,19 +638,19 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			pricing, _ = d.billing.GetModelPricing(model)
 		}
 		if pricing != nil {
-			baseCost = (float64(inTok)*pricing.InputPricePerToken + float64(outTok)*pricing.OutputPricePerToken) * textRate * resolvedChannelTimeMultiplier(resolved, pricingAt)
+			baseCost = (float64(inTok)*pricing.InputPricePerToken + float64(outTok)*pricing.OutputPricePerToken) * tokenRate * resolvedChannelTimeMultiplier(resolved, pricingAt)
 		}
 		if useUnifiedTurnPricing && d.billing != nil {
 			best := baseCost
-			evalEffort := func(effort string) {
+			evalTier := func(tier, effort string) {
 				costInput := CostInput{
 					Ctx:             ctx,
 					Model:           model,
 					Tokens:          UsageTokens{InputTokens: inTok, OutputTokens: outTok},
 					RequestCount:    1,
-					RateMultiplier:  textRate,
+					RateMultiplier:  tokenRate,
 					PricingAt:       pricingAt,
-					ServiceTier:     effectiveTier,
+					ServiceTier:     tier,
 					ReasoningEffort: effort,
 					Resolver:        d.resolver,
 					Resolved:        resolved,
@@ -648,9 +663,11 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 					best = b.ActualCost
 				}
 			}
-			evalEffort(req.ReasoningEffort)
-			if strings.EqualFold(req.ReasoningEffort, "max") {
-				evalEffort("xhigh")
+			for _, tier := range tiers {
+				evalTier(tier, req.ReasoningEffort)
+				if strings.EqualFold(req.ReasoningEffort, "max") {
+					evalTier(tier, "xhigh")
+				}
 			}
 			return best
 		}
@@ -756,8 +773,8 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 		return 0, true
 	}
 	pricingAt := inflightPricingAt(ctx)
-	textRate, imageRate := d.rates(ctx, apiKey, pricingAt)
-	if textRate <= 0 && imageRate <= 0 {
+	textRate, imageRate, modelTokenRate := d.rates(ctx, apiKey, groupRateRequestModel(ctx, req.Model), pricingAt)
+	if textRate <= 0 && imageRate <= 0 && tokenRateOr(modelTokenRate, textRate) <= 0 {
 		// 免费分组：不计费，也无需预留。
 		return 0, true
 	}
@@ -771,7 +788,7 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 						continue
 					}
 					candCtx := WithResolvedTargetPlatform(ctx, candPlatform)
-					if c := d.estimateForContext(candCtx, apiKey, req, textRate, imageRate, true); c > best {
+					if c := d.estimateForContext(candCtx, apiKey, req, textRate, imageRate, modelTokenRate, true); c > best {
 						best = c
 					}
 				}
@@ -783,7 +800,7 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 			}
 		}
 	}
-	best := d.estimateForContext(ctx, apiKey, req, textRate, imageRate, composite)
+	best := d.estimateForContext(ctx, apiKey, req, textRate, imageRate, modelTokenRate, composite)
 	if best <= 0 {
 		logInflightUnpriced(req.Model, apiKey.GroupID)
 		return 0, false
@@ -791,12 +808,12 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 	return best, true
 }
 
-func (d inflightEstimateDeps) estimateForContext(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest, textRate, imageRate float64, composite bool) float64 {
+func (d inflightEstimateDeps) estimateForContext(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest, textRate, imageRate float64, modelTokenRate *float64, composite bool) float64 {
 	primary, fallbacks, upstreamInput := inflightBillingModelCandidates(ctx, d, apiKey, req.Model)
 	bestOf := func(models []string) float64 {
 		best := 0.0
 		for _, m := range models {
-			if c := d.estimateOne(ctx, apiKey, m, req, textRate, imageRate); c > best {
+			if c := d.estimateOne(ctx, apiKey, m, req, textRate, imageRate, modelTokenRate); c > best {
 				best = c
 			}
 		}
@@ -855,7 +872,7 @@ func (s *GatewayService) inflightEstimateDeps() inflightEstimateDeps {
 	if s.channelService != nil {
 		d.resolveMapping = s.channelService.ResolveChannelMapping
 	}
-	d.userGroupRate = s.getUserGroupRateMultiplier
+	d.groupRates = s.groupRateResolver()
 	if s.schedulerSnapshot != nil {
 		snap := s.schedulerSnapshot
 		d.accountMappedModels = inflightAccountMappedModelsFromSnapshot(
@@ -892,7 +909,7 @@ func (s *OpenAIGatewayService) inflightEstimateDeps() inflightEstimateDeps {
 	if s.channelService != nil {
 		d.resolveMapping = s.channelService.ResolveChannelMapping
 	}
-	d.userGroupRate = s.ResolveUserGroupRateMultiplier
+	d.groupRates = s.groupRateResolver()
 	if s.schedulerSnapshot != nil {
 		snap := s.schedulerSnapshot
 		d.accountMappedModels = inflightAccountMappedModelsFromSnapshot(
@@ -926,5 +943,15 @@ func (s *OpenAIGatewayService) EstimateInflightReservation(ctx context.Context, 
 	if s == nil {
 		return 0, false
 	}
-	return s.inflightEstimateDeps().estimate(ctx, apiKey, req)
+	deps := s.inflightEstimateDeps()
+	if req.Turns > 1 && apiKey != nil && (s.schedulerSnapshot != nil || s.accountRepo != nil) {
+		if accounts, err := s.listSchedulableAccountsSinglePlatform(ctx, apiKey.GroupID, PlatformOpenAI); err == nil && len(accounts) > 0 {
+			model := req.Model
+			if !openAICompositePoolActive(ctx) {
+				_, _, model = inflightBillingModelCandidates(ctx, deps, apiKey, req.Model)
+			}
+			deps.videoTiers = s.videoReservationTiers(ctx, apiKey, model, req.ServiceTier, accounts)
+		}
+	}
+	return deps.estimate(ctx, apiKey, req)
 }

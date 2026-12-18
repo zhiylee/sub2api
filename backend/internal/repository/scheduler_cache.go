@@ -1580,6 +1580,10 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 		}
 		metadata.Extra[service.CodexVideoReadBridgeExtraKey] = *override
 	}
+	// Video admission checks forced service tiers before full-account hydration.
+	if grants := account.GPT62UltrafastCatalogGrants(); grants != nil {
+		metadata.SetUpstreamModelMetadataSnapshot(*grants)
+	}
 	return metadata
 }
 
@@ -1730,6 +1734,11 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_oauth_passthrough",
 		// 透传账号显式开启按模型筛选后，候选过滤同样依赖本投影里的开关判定白名单。
 		"openai_passthrough_model_filter",
+		// 在选号前按视频候选账号的强制档位和客户优惠估算在途费用。
+		service.OpenAIForceFastExtraKey,
+		service.OpenAIForceUltrafastExtraKey,
+		service.OpenAIFreeFastExtraKey,
+		service.OpenAIFreeUltrafastExtraKey,
 		// OpenAI OAuth video_read 账号级桥接开关必须进投影：候选过滤按
 		// CodexVideoReadBridgeOverride 判断该账号是否显式启用/禁用 video_read。
 		service.CodexVideoReadBridgeExtraKey,

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -68,11 +69,14 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	upstream := &wsReplayFailoverUpstream{calls: map[int64]int{}, bodies: map[int64][][]byte{}}
 
 	groupID := int64(4291)
+	firstAccountRate, replacementRate := 0.5, 1.2
+	initialModelRate, replayModelRate := 0.8, 2.0
 	accounts := []service.Account{
 		{
 			ID: 9921, Name: "f1-apikey", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
 			Status: service.StatusActive, Schedulable: true, Concurrency: 2, Priority: 0,
-			Credentials: map[string]any{"api_key": "sk-a", "base_url": "http://127.0.0.1:1"},
+			RateMultiplier: &firstAccountRate,
+			Credentials:    map[string]any{"api_key": "sk-a", "base_url": "http://127.0.0.1:1"},
 			Extra: map[string]any{
 				"openai_apikey_responses_websockets_v2_enabled": true,
 				"openai_apikey_responses_websockets_v2_mode":    service.OpenAIWSIngressModeHTTPBridge,
@@ -81,7 +85,8 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 		{
 			ID: 9922, Name: "f1-oauth", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
 			Status: service.StatusActive, Schedulable: true, Concurrency: 2, Priority: 5,
-			Credentials: map[string]any{"access_token": "tok", "chatgpt_account_id": "acct"},
+			RateMultiplier: &replacementRate,
+			Credentials:    map[string]any{"access_token": "tok", "chatgpt_account_id": "acct"},
 			Extra: map[string]any{
 				"openai_oauth_responses_websockets_v2_enabled": true,
 				"openai_oauth_responses_websockets_v2_mode":    service.OpenAIWSIngressModeHTTPBridge,
@@ -131,13 +136,21 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	}
 	apiKey := &service.APIKey{
 		ID: 1891, GroupID: &groupID,
-		User:  &service.User{ID: 1791, Status: service.StatusActive},
-		Group: &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive},
+		User: &service.User{ID: 1791, Status: service.StatusActive},
+		Group: &service.Group{
+			ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive, Hydrated: true,
+			RateMultiplier: 1, ProfitControlEnabled: true,
+			ModelPricing: []service.ChannelModelPricing{
+				{Models: []string{"gpt-5.1"}, GroupRateMultiplier: &initialModelRate},
+				{Models: []string{"gpt-5.2"}, GroupRateMultiplier: &replayModelRate},
+			},
+		},
 	}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyAPIKey), apiKey)
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: apiKey.User.ID, Concurrency: 1})
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.Group, apiKey.Group))
 		c.Next()
 	})
 	router.GET("/openai/v1/responses", h.ResponsesWebSocket)
@@ -188,8 +201,8 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	require.NoError(t, err)
 	require.Equal(t, "resp_f1_turn1", gjson.GetBytes(msg, "response.id").String(), string(msg))
 
-	// Turn 2 fails on 9921 with 429 -> current-turn failover replay on 9922.
-	write(c2, `{"type":"response.create","model":"gpt-5.1","previous_response_id":"resp_f1_turn1","input":[{"type":"message","role":"user","content":"turn2"}]}`)
+	// The replacement account passes the profit gate for turn 2's model.
+	write(c2, `{"type":"response.create","model":"gpt-5.2","previous_response_id":"resp_f1_turn1","input":[{"type":"message","role":"user","content":"turn2"}]}`)
 	msg, err = readUntilTerminal(c2)
 	require.NoError(t, err, "connection closed instead of replaying on replacement account")
 	require.Equal(t, "response.completed", gjson.GetBytes(msg, "type").String(), string(msg))
@@ -198,5 +211,6 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	upstream.mu.Lock()
 	defer upstream.mu.Unlock()
 	require.Len(t, upstream.bodies[9922], 1)
+	require.Equal(t, "gpt-5.2", gjson.GetBytes(upstream.bodies[9922][0], "model").String())
 	require.False(t, gjson.GetBytes(upstream.bodies[9922][0], "previous_response_id").Exists())
 }
