@@ -283,10 +283,12 @@ type OpenAIForwardResult struct {
 	ServiceTier *string
 	// ReasoningEffort is extracted from request body (reasoning.effort) or derived from model suffix
 	// after group policy rewriting and model-family remapping.
-	// Stored for usage records display; nil means not provided / not applicable.
+	// Used for pricing and as the default forwarded effort for usage records.
 	ReasoningEffort *string
+	// usageReasoningEffort 单独记录 GPT-6.3 当前轮次的展示档位，保留原有计费和超时输入。
+	usageReasoningEffort *string
 	// RequestedReasoningEffort is the client-requested effort before mapping.
-	// Empty/nil means it should fall back to ReasoningEffort at persistence.
+	// Empty/nil falls back to the forwarded effort at persistence.
 	RequestedReasoningEffort *string
 	Stream                   bool
 	OpenAIWSMode             bool

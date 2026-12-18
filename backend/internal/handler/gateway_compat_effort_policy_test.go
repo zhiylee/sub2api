@@ -56,13 +56,38 @@ func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
 	}
 }
 
+func TestOpenAIResponsesUsageReportsPersistent(t *testing.T) {
+	const body = `{"model":"gpt-6.3-astra","stream":true,"input":"hello","reasoning":{"effort":"disabled"}}`
+	sent, usage := captureResponsesEffortUsageWithResponse(t, body, "", openAIResponsesSSEOKResponse("gpt-6.3-astra"))
+	require.Equal(t, "disabled", gjson.GetBytes(sent, "reasoning.effort").String())
+	require.Equal(t, new("persistent"), usage.RequestedReasoningEffort)
+	require.Equal(t, new("persistent"), usage.ReasoningEffort)
+	require.Nil(t, dto.UsageLogFromServiceAdmin(usage).UpstreamReasoningEffort)
+}
+
+func TestOpenAIResponsesUsageReportsDowngradedPersistentUpdate(t *testing.T) {
+	const body = `{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`
+	sent, usage := captureResponsesEffortUsage(t, "gpt-6.3-astra", body, "high")
+	require.Equal(t, "low", gjson.GetBytes(sent, "reasoning.effort").String())
+	require.Equal(t, "high", gjson.GetBytes(sent, "input.1.reasoning.effort").String())
+	require.Equal(t, new("persistent"), dto.UsageLogFromService(usage).ReasoningEffort)
+	admin := dto.UsageLogFromServiceAdmin(usage)
+	require.Equal(t, new("persistent"), admin.ReasoningEffort)
+	require.Equal(t, new("high"), admin.UpstreamReasoningEffort)
+}
+
 func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string) ([]byte, *service.UsageLog) {
 	t.Helper()
-	upstream := newAstraProCapturedUpstream(&http.Response{
+	return captureResponsesEffortUsageWithResponse(t, body, ceiling, &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body:       io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"resp_effort","model":%q,"status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":1}}`, model))),
 	})
+}
+
+func captureResponsesEffortUsageWithResponse(t *testing.T, body, ceiling string, resp *http.Response) ([]byte, *service.UsageLog) {
+	t.Helper()
+	upstream := newAstraProCapturedUpstream(resp)
 	account := service.Account{
 		ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
 		Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"api_key": "test-key"},

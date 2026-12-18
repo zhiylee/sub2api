@@ -23,6 +23,57 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGPT63PersistentUsageEffort(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`{"model":"openai/gpt-6.3-astra-2026-12-11","reasoning":{"effort":" DISABLED "}}`, "persistent"},
+		{`{"model":"gpt-6.3-astra","reasoning_effort":"disabled"}`, "persistent"},
+		{`{"model":"gpt-6.3-astra","output_config":{"effort":"disabled"}}`, "persistent"},
+		{`{"model":"gpt-6.3-astra","reasoning":{"experimental":{"persistent":{}}}}`, "persistent"},
+		{`{"model":"gpt-6.3-astra","input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"unknown"}}]}`, "persistent"},
+		{`{"model":"gpt-6.3-astra","input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"low"}}]}`, "low"},
+		{`{"model":"gpt-6.3-astra","reasoning":{"effort":"persistent","experimental":{"persistent":false}}}`, ""},
+		{`{"model":"gpt-6.2-astra","reasoning":{"effort":"disabled","experimental":{"persistent":{}}}}`, ""},
+		{`{"model":"gpt-5.4","reasoning_effort":"disabled"}`, ""},
+	} {
+		body := []byte(tc.body)
+		var parsed map[string]any
+		require.NoError(t, json.Unmarshal(body, &parsed))
+		require.Equal(t, optionalTrimmedStringPtr(tc.want), CanonicalRequestedReasoningEffort(body), tc.body)
+		require.Equal(t, optionalTrimmedStringPtr(tc.want), CanonicalRequestedReasoningEffortFromReqBody(parsed), tc.body)
+		model, _ := parsed["model"].(string)
+		require.Equal(t, optionalTrimmedStringPtr(tc.want), gpt63UsageEffort(body, model), tc.body)
+	}
+}
+
+func TestGPT63MappedPersistentUsageKeepsBillingEffort(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	body := []byte(`{"model":"public","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	account := rawGPT56ResponsesAPIKeyAccount("public", model)
+	ctx := WithOpenAIReasoningEffortPolicy(context.Background(), "high", nil, ReasoningEffortOverLimitDowngrade)
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"id":"resp_persistent","model":"gpt-6.3-astra","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":1}}`)),
+	}}
+	gateway := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+	c := adaptiveProtocolTestContext("/v1/responses", body)
+	SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
+	result, err := gateway.Forward(ctx, c, account, body)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	logs := &openAIRecordUsageLogRepoStub{inserted: true}
+	billing := &openAIRecordUsageBillingRepoStub{}
+	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(logs, billing, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+	require.NoError(t, svc.RecordUsage(ctx, &OpenAIRecordUsageInput{
+		Result: result, Account: account, User: &User{ID: 21}, APIKey: &APIKey{ID: 22, Group: &Group{RateMultiplier: 1}},
+	}))
+	require.NotNil(t, billing.lastCmd)
+	require.Equal(t, "high", billing.lastCmd.ReasoningEffort)
+	require.NotNil(t, logs.lastLog)
+	require.Equal(t, new("persistent"), logs.lastLog.RequestedReasoningEffort)
+	require.Equal(t, new("high"), logs.lastLog.ReasoningEffort)
+}
+
 func TestGPT63PublicPersistentReasoning(t *testing.T) {
 	const model = "gpt-6.3-astra"
 	body := []byte(`{"model":"gpt-6.3-astra","tools":[{"type":"clock"}],"reasoning":{"summary":"auto","experimental":{"persistent":{"deadline":"24h"}}}}`)

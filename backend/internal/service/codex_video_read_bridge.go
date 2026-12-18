@@ -611,17 +611,22 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 	}
 
 	var (
-		lastRespHeader      http.Header
-		lastRequestID       string
-		lastResponseID      string
-		lastServiceTier     *string
-		lastReasoningEffort *string
-		consumedUsage       OpenAIUsage
-		turnUsages          []OpenAIUsage
-		fastBlockedErr      *OpenAIFastBlockedError
-		validationInputErr  error
+		lastRespHeader           http.Header
+		lastRequestID            string
+		lastResponseID           string
+		lastServiceTier          *string
+		lastReasoningEffort      *string
+		lastUsageReasoningEffort *string
+		consumedUsage            OpenAIUsage
+		turnUsages               []OpenAIUsage
+		fastBlockedErr           *OpenAIFastBlockedError
+		validationInputErr       error
 	)
 
+	requestedEffort := requestedWSReasoningEffort(body, clientModel, upstreamModel)
+	if effort := RequestedReasoningEffortFromContext(ctx); effort != nil && optionalStringValue(requestedEffort) != persistentUsageEffort {
+		requestedEffort = effort
+	}
 	resultModel := forwardInputModel
 	if resultModel == "" {
 		resultModel = clientModel
@@ -646,6 +651,8 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 			ServiceTier:                   resolvedOpenAIUpstreamServiceTier(c, lastServiceTier),
 			ReasoningEffort:               lastReasoningEffort,
+			usageReasoningEffort:          lastUsageReasoningEffort,
+			RequestedReasoningEffort:      requestedEffort,
 			Stream:                        false,
 			OpenAIWSMode:                  false,
 			Duration:                      time.Since(startTime),
@@ -705,9 +712,13 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 				return nil, err
 			}
 		}
-		if len(turnUsages) == 0 {
+		setLastTurnTiers := func() {
 			lastServiceTier = serviceTier
 			lastReasoningEffort = reasoningEffort
+			lastUsageReasoningEffort = gpt63UsageEffort(preparedBody, upstreamModel)
+		}
+		if len(turnUsages) == 0 {
+			setLastTurnTiers()
 		}
 
 		turnView := newOpenAIRequestView(preparedBody)
@@ -839,8 +850,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		)
 		if readErr != nil {
 			if partialUsage, observedTier, ok := s.extractPartialOpenAIVideoTurnUsage(c, rawRespBody, len(turnUsages) == 0); ok {
-				lastServiceTier = serviceTier
-				lastReasoningEffort = reasoningEffort
+				setLastTurnTiers()
 				recordTurnUsage(partialUsage, serviceTier, observedTier)
 			}
 			return nil, readErr
@@ -856,8 +866,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 			// Reserve scratch capacity for extracted terminal JSON while rawRespBody remains live.
 			if err := workingLease.SetInferResponseBytes(int64(cap(rawRespBody) + len(rawRespBody))); err != nil {
 				if partialUsage, observedTier, ok := s.extractPartialOpenAIVideoTurnUsage(c, rawRespBody, len(turnUsages) == 0); ok {
-					lastServiceTier = serviceTier
-					lastReasoningEffort = reasoningEffort
+					setLastTurnTiers()
 					recordTurnUsage(partialUsage, serviceTier, observedTier)
 				}
 				return nil, err
@@ -866,8 +875,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		turnJSON, turnUsage, hasTurnUsage, observedTurnTier, parseErr := s.extractOpenAIVideoTurnResponseJSON(c, resp, account, rawRespBody, finalTurnModel, &consumedUsage, len(turnUsages) == 0)
 		billableTurnUsage := hasTurnUsage && openAIUsageHasBillableTokens(turnUsage)
 		if billableTurnUsage {
-			lastServiceTier = serviceTier
-			lastReasoningEffort = reasoningEffort
+			setLastTurnTiers()
 			recordTurnUsage(turnUsage, serviceTier, observedTurnTier)
 		}
 		if parseErr != nil {
@@ -876,8 +884,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 			return nil, parseErr
 		}
 		if billableTurnUsage || openAIVideoTurnPayloadIsUsable(turnJSON) {
-			lastServiceTier = serviceTier
-			lastReasoningEffort = reasoningEffort
+			setLastTurnTiers()
 		}
 		if workingLease != nil {
 			// Retain the extracted turnJSON reservation across Run()'s parsing and synthesis.

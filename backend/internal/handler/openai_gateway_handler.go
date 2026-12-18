@@ -3342,6 +3342,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
 	wsAttemptMessage := append([]byte(nil), firstMessage...)
 	wsAttemptModel := reqModel
+	var retryRequestedEffort *string
 	waitForWSSameAccountRetry := func(account *service.Account, failoverErr *service.UpstreamFailoverError) bool {
 		if account == nil || !wsSameAccountRetryAllowed(account, failoverErr, sameAccountRetryCount[account.ID]) {
 			return false
@@ -3846,6 +3847,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if result == nil {
 					return
 				}
+				if turn == 1 && retryRequestedEffort != nil {
+					result.RequestedReasoningEffort = retryRequestedEffort
+					if turnErr == nil {
+						retryRequestedEffort = nil
+					}
+				}
 				result.BillingModel = openAIWSTurnBillingModel(result, turnMapping, turnRequestedModel, turnUpstreamModel)
 				reqLog.Debug("openai.websocket_turn_billing",
 					zap.Int("turn", turn),
@@ -3951,6 +3958,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 							channelMappingWS, _ = h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, wsRouteModel)
 							wsForwardModel = openAIChannelForwardModel(channelMappingWS, wsRouteModel)
 						}
+					}
+					if retryRequestedEffort == nil {
+						retryRequestedEffort = service.OpenAIWSCurrentTurnRequestedEffort(err)
 					}
 					previousResponseID = ""
 					retryModPayload := retryPayload

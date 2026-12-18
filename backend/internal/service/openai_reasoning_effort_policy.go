@@ -605,12 +605,11 @@ func applyReasoningEffortPolicy(body []byte, modelOverride, maxEffort string, ma
 	}
 
 	// 公开 Responses API 用独立的持久推理配置，降档时不能同时保留该配置和固定档位。
-	const persistentPath = "reasoning.experimental.persistent"
-	if hasMax && openai.GPT63ModelID(requestModel) != "" && gjson.GetBytes(result, persistentPath).IsObject() {
+	if hasMax && openai.GPT63ModelID(requestModel) != "" && gjson.GetBytes(result, gpt63PersistentPath).IsObject() {
 		if deny {
 			return body, false, &ReasoningEffortOverLimitError{Requested: "persistent", Max: canonicalMax}
 		}
-		updated, err := sjson.DeleteBytes(result, persistentPath)
+		updated, err := sjson.DeleteBytes(result, gpt63PersistentPath)
 		if err != nil {
 			return body, false, err
 		}
@@ -712,5 +711,5 @@ func ApplyOpenAIReasoningEffortPolicy(body []byte, maxEffort string, mappings []
 // isGPT63PersistentEffort reports Codex CLI's wire value ("disabled") for
 // GPT-6.3 Persistent mode, which runs beyond fixed reasoning ceilings.
 func isGPT63PersistentEffort(model, effort string) bool {
-	return openai.GPT63ModelID(model) != "" && strings.EqualFold(strings.TrimSpace(effort), "disabled")
+	return strings.EqualFold(strings.TrimSpace(effort), "disabled") && openai.GPT63ModelID(model) != ""
 }
