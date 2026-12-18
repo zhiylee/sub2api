@@ -2665,8 +2665,8 @@ func openAIFastPolicySettingsFromContext(ctx context.Context) *OpenAIFastPolicyS
 }
 
 // openAIModelSupportsUltrafast reports whether OpenAI offers the Ultrafast
-// service tier for the model. It is the single
-// source for both the group-forced tier gate and the Ultrafast billing
+// service tier for the model. It is the single source for both the forced
+// tier gate and the Ultrafast billing
 // multiplier, so a model can never be forced onto Ultrafast yet billed below it.
 func openAIModelSupportsUltrafast(model string) bool {
 	normalized := normalizeKnownOpenAICodexModel(model)
@@ -2678,8 +2678,7 @@ func openAIModelSupportsUltrafast(model string) bool {
 // "" when the group forces nothing and the client's value is kept.
 //
 // The two group flags are independent and resolve as Ultrafast > Fast > client:
-//   - ForceOpenAIUltrafast applies only to models that support Ultrafast
-//     (openAIModelSupportsUltrafast) and yields "ultrafast".
+//   - ForceOpenAIUltrafast yields "ultrafast" for eligible models and accounts.
 //   - Otherwise ForceOpenAIFast yields "priority", for every model.
 //
 // So a group with only ForceOpenAIUltrafast leaves unsupported models to the
@@ -2692,19 +2691,8 @@ func openAIGroupForcedServiceTier(ctx context.Context, account *Account, model s
 	if !IsGroupContextValid(group) || !groupSupportsOpenAIFast(group.Platform) {
 		return ""
 	}
-	if group.ForceOpenAIUltrafast && openAIModelSupportsUltrafast(model) {
-		// Resolve the published Pro entitlement first, then account-specific grants.
-		if base := openai.GPT62ModelID(model); base != "" && account.IsOpenAIOAuthLike() {
-			if gpt62PlanIncludesUltrafast(account, base) {
-				return OpenAIFastTierUltrafast
-			}
-			metadata, ok := account.GetUpstreamModelMetadata(base)
-			if ok && gjson.GetBytes(metadata.CodexToolCapabilities["service_tiers"], `#(id=="ultrafast")`).Exists() {
-				return OpenAIFastTierUltrafast
-			}
-		} else {
-			return OpenAIFastTierUltrafast
-		}
+	if group.ForceOpenAIUltrafast && openAIAccountSupportsUltrafast(account, model) {
+		return OpenAIFastTierUltrafast
 	}
 	if group.ForceOpenAIFast {
 		return OpenAIFastTierPriority
@@ -2717,10 +2705,8 @@ func openAIGroupForcedServiceTier(ctx context.Context, account *Account, model s
 // action=block it returns (body, *OpenAIFastBlockedError). On pass it
 // normalizes the service_tier value (e.g. client alias "fast" → "priority").
 // action=force_priority rewrites any matched known tier to "priority". Before
-// the global policy is evaluated, a trusted request Group with
-// ForceOpenAIFast enabled unconditionally sets service_tier to "priority";
-// ForceOpenAIUltrafast sets it to "ultrafast" for models that support it and
-// takes precedence there (see openAIGroupForcedServiceTier).
+// the global policy is evaluated, eligible account or group Ultrafast takes
+// precedence over account or group Fast (see openAIRequestForcedServiceTier).
 // The global policy remains authoritative and may still pass, filter, or block
 // that final value.
 //
@@ -2733,10 +2719,10 @@ func (s *OpenAIGatewayService) applyOpenAIFastPolicyToBody(ctx context.Context, 
 	if len(body) == 0 {
 		return body, nil
 	}
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, model); forcedTier != "" {
+	if forcedTier := openAIRequestForcedServiceTier(ctx, account, model); forcedTier != "" {
 		updated, err := sjson.SetBytes(body, "service_tier", forcedTier)
 		if err != nil {
-			return body, fmt.Errorf("force group service_tier %s on body: %w", forcedTier, err)
+			return body, fmt.Errorf("force service_tier %s on body: %w", forcedTier, err)
 		}
 		body = updated
 	}
@@ -2846,9 +2832,8 @@ func writeOpenAIReasoningEffortPolicyDeniedResponse(c *gin.Context, err error) {
 //   - filter: returns a copy with top-level service_tier removed
 //   - force_priority: keeps service_tier and rewrites it to "priority"
 //   - block: returns (frame, *OpenAIFastBlockedError)
-//   - Group ForceOpenAIFast / ForceOpenAIUltrafast: sets priority / ultrafast
-//     (ultrafast only for models that support it) first, then applies the
-//     global rule
+//   - Forced tiers use the same account and group precedence as HTTP before
+//     applying the global rule
 //
 // Only frames whose "type" field strictly equals "response.create" are
 // inspected/mutated. Any other frame type — including the empty string —
@@ -2887,10 +2872,10 @@ func (s *OpenAIGatewayService) applyOpenAIFastPolicyToWSResponseCreate(
 	if frameType != "response.create" {
 		return frame, nil, nil
 	}
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, model); forcedTier != "" {
+	if forcedTier := openAIRequestForcedServiceTier(ctx, account, model); forcedTier != "" {
 		updated, err := sjson.SetBytes(frame, "service_tier", forcedTier)
 		if err != nil {
-			return frame, nil, fmt.Errorf("force group service_tier %s in ws frame: %w", forcedTier, err)
+			return frame, nil, fmt.Errorf("force service_tier %s in ws frame: %w", forcedTier, err)
 		}
 		frame = updated
 	}

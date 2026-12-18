@@ -1081,7 +1081,7 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 
 	rawTier, _ := decoded["service_tier"].(string)
 	rawTier = strings.TrimSpace(rawTier)
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, finalModel); forcedTier != "" {
+	if forcedTier := openAIRequestForcedServiceTier(ctx, account, finalModel); forcedTier != "" {
 		rawTier = forcedTier
 		decoded["service_tier"] = forcedTier
 	}
