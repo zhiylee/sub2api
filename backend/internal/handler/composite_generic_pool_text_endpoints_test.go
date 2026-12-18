@@ -88,6 +88,34 @@ func anthropicMessagesSSEStreamResponse() *http.Response {
 	}
 }
 
+func TestCompositePoolOpenAICacheSubsidyUsesMappedModel(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	account := poolOpenAIAccount(42151, 41011, 0)
+	account.Credentials["model_mapping"] = map[string]any{"my-model": model}
+	account.RateMultiplier = new(0.05)
+	account.Extra = map[string]any{
+		"openai_prompt_cache_models":       []string{model},
+		service.OpenAICacheSubsidyExtraKey: map[string]any{model: map[string]any{"limit_percent": 91, "min_margin_percent": 15}},
+	}
+	h := newCompositePoolMessagesHarness(t, []*service.Account{account})
+	h.group.RateMultiplier = 0.1
+	h.openAIUpstream.respond = func(compositePoolUpstreamCall, int) *http.Response {
+		resp := openAIResponsesOKResponse(model, 100, 5)
+		resp.Body = io.NopCloser(strings.NewReader(`{"id":"resp_cache","object":"response","model":"gpt-6.3-astra","status":"completed","output":[],"usage":{"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":70},"attribution":{"items":[{"input_tokens":80,"cached_tokens":80},{"input_tokens":20,"cached_tokens":15}]}}}`))
+		return resp
+	}
+	c, rec := h.newRequest(t, "/v1/responses", poolResponsesBody(), service.PlatformAnthropic, service.PlatformOpenAI)
+	h.handler.Responses(c)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, int64(80), gjson.GetBytes(rec.Body.Bytes(), "usage.input_tokens_details.cached_tokens").Int())
+	logs := h.usageRepo.snapshot()
+	require.Len(t, logs, 1)
+	require.Equal(t, 20, logs[0].InputTokens)
+	require.Equal(t, 80, logs[0].CacheReadTokens)
+	require.NotNil(t, logs[0].OpenAICacheDetails)
+	require.Equal(t, 70, logs[0].OpenAICacheDetails.UpstreamCacheReadTokens)
+}
+
 // 池选中纯 OpenAI 族账号（国产 CC 固定）：Responses 入站委派 OpenAI 网关
 // Responses 链（链内降级 Responses→CC 直转原生 CC 端点），响应以 Responses 格式
 // 写回，usage 适配进既有 RecordUsage 流（token 计数与模型映射链不丢）。

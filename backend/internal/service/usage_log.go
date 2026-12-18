@@ -101,6 +101,19 @@ func ApplyLegacyRequestFields(requestType RequestType, fallbackStream bool, fall
 	}
 }
 
+// OpenAICacheDetails 保存管理端核对缓存归因和补贴所需的数值。指针用于区分缺报和明确的零值。
+type OpenAICacheDetails struct {
+	UpstreamCacheReadTokens  int      `json:"upstream_cache_read_tokens"`
+	AttributedCachedTokens   *int     `json:"attributed_cached_tokens"`
+	InstructionsTokens       *int     `json:"instructions_tokens"`
+	InstructionsCachedTokens *int     `json:"instructions_cached_tokens"`
+	PromptCacheRule          string   `json:"prompt_cache_rule"`
+	CacheSubsidyTokens       int      `json:"cache_subsidy_tokens"`
+	CacheSubsidyCost         float64  `json:"cache_subsidy_cost"`
+	CacheSubsidyUpstreamCost *float64 `json:"cache_subsidy_upstream_cost"`
+	AttributionStatus        string   `json:"attribution_status"`
+}
+
 type UsageLog struct {
 	ID        int64
 	UserID    int64
@@ -151,6 +164,7 @@ type UsageLog struct {
 	OutputTokens        int
 	CacheCreationTokens int
 	CacheReadTokens     int
+	OpenAICacheDetails  *OpenAICacheDetails `json:"-"`
 
 	CacheCreation5mTokens  int `gorm:"column:cache_creation_5m_tokens"`
 	CacheCreation1hTokens  int `gorm:"column:cache_creation_1h_tokens"`

@@ -4,11 +4,13 @@ package ent
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/Wei-Shaw/sub2api/ent/account"
 	"github.com/Wei-Shaw/sub2api/ent/apikey"
@@ -989,6 +991,24 @@ func (_u *UsageLogUpdate) SetNillableCacheTTLOverridden(v *bool) *UsageLogUpdate
 	return _u
 }
 
+// SetOpenaiCacheDetails sets the "openai_cache_details" field.
+func (_u *UsageLogUpdate) SetOpenaiCacheDetails(v jsontext.Value) *UsageLogUpdate {
+	_u.mutation.SetOpenaiCacheDetails(v)
+	return _u
+}
+
+// AppendOpenaiCacheDetails appends value to the "openai_cache_details" field.
+func (_u *UsageLogUpdate) AppendOpenaiCacheDetails(v jsontext.Value) *UsageLogUpdate {
+	_u.mutation.AppendOpenaiCacheDetails(v)
+	return _u
+}
+
+// ClearOpenaiCacheDetails clears the value of the "openai_cache_details" field.
+func (_u *UsageLogUpdate) ClearOpenaiCacheDetails() *UsageLogUpdate {
+	_u.mutation.ClearOpenaiCacheDetails()
+	return _u
+}
+
 // SetUser sets the "user" edge to the User entity.
 func (_u *UsageLogUpdate) SetUser(v *User) *UsageLogUpdate {
 	return _u.SetUserID(v.ID)
@@ -1434,6 +1454,17 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.CacheTTLOverridden(); ok {
 		_spec.SetField(usagelog.FieldCacheTTLOverridden, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.OpenaiCacheDetails(); ok {
+		_spec.SetField(usagelog.FieldOpenaiCacheDetails, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedOpenaiCacheDetails(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, usagelog.FieldOpenaiCacheDetails, value)
+		})
+	}
+	if _u.mutation.OpenaiCacheDetailsCleared() {
+		_spec.ClearField(usagelog.FieldOpenaiCacheDetails, field.TypeJSON)
 	}
 	if _u.mutation.UserCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -2557,6 +2588,24 @@ func (_u *UsageLogUpdateOne) SetNillableCacheTTLOverridden(v *bool) *UsageLogUpd
 	return _u
 }
 
+// SetOpenaiCacheDetails sets the "openai_cache_details" field.
+func (_u *UsageLogUpdateOne) SetOpenaiCacheDetails(v jsontext.Value) *UsageLogUpdateOne {
+	_u.mutation.SetOpenaiCacheDetails(v)
+	return _u
+}
+
+// AppendOpenaiCacheDetails appends value to the "openai_cache_details" field.
+func (_u *UsageLogUpdateOne) AppendOpenaiCacheDetails(v jsontext.Value) *UsageLogUpdateOne {
+	_u.mutation.AppendOpenaiCacheDetails(v)
+	return _u
+}
+
+// ClearOpenaiCacheDetails clears the value of the "openai_cache_details" field.
+func (_u *UsageLogUpdateOne) ClearOpenaiCacheDetails() *UsageLogUpdateOne {
+	_u.mutation.ClearOpenaiCacheDetails()
+	return _u
+}
+
 // SetUser sets the "user" edge to the User entity.
 func (_u *UsageLogUpdateOne) SetUser(v *User) *UsageLogUpdateOne {
 	return _u.SetUserID(v.ID)
@@ -3032,6 +3081,17 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if value, ok := _u.mutation.CacheTTLOverridden(); ok {
 		_spec.SetField(usagelog.FieldCacheTTLOverridden, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.OpenaiCacheDetails(); ok {
+		_spec.SetField(usagelog.FieldOpenaiCacheDetails, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedOpenaiCacheDetails(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, usagelog.FieldOpenaiCacheDetails, value)
+		})
+	}
+	if _u.mutation.OpenaiCacheDetailsCleared() {
+		_spec.ClearField(usagelog.FieldOpenaiCacheDetails, field.TypeJSON)
 	}
 	if _u.mutation.UserCleared() {
 		edge := &sqlgraph.EdgeSpec{

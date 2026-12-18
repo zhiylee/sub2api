@@ -375,7 +375,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		}
 		SetOpsUpstreamModel(c, actualModel)
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
-		outbound, _ := openAIPromptCacheHTTPBody(c, account, actualModel, body, isOpenAIResponsesCompactPath(c))
+		outbound, cacheRule := openAIPromptCacheHTTPBody(c, account, actualModel, body, isOpenAIResponsesCompactPath(c))
 		syncOpenAIResponsesInstructionsEcho(c, outbound)
 		upstreamReq, buildErr := s.buildUpstreamRequestOpenAIPassthrough(upstreamCtx, c, account, outbound, token)
 		releaseUpstreamCtx()
@@ -454,6 +454,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			s.noteOpenAICodexTurnStateProvenance(c, account)
 		}
 
+		httpCacheBilling(c).prepare(reqModel, "", upstreamPassthroughModel, cacheRule, extractOpenAIServiceTierFromBody(body), reasoningEffort)
 		if reqStream {
 			result, handleErr := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, reqModel, actualModel)
 			if handleErr != nil {
@@ -551,6 +552,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		forwardResult.ImageOutputSizes = imageOutputSizes
 		forwardResult.BillingModel = imageBillingModel
 	}
+	httpCacheBilling(c).attach(forwardResult)
 	return forwardResult, nil
 }
 
@@ -2599,6 +2601,11 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				firstTokenMs = &ms
 			}
 			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
+			if !sawFailedEvent {
+				if out := s.applySSECacheBilling(c, eventType, dataBytes, usage, imageCounter.Count()); !bytes.Equal(out, dataBytes) {
+					line = "data: " + string(out)
+				}
+			}
 		}
 		if line == "" {
 			pendingSSEEventType = ""
@@ -2793,6 +2800,10 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	if err != nil {
 		return nil, fmt.Errorf("restore OpenAI Responses client tools: %w", err)
 	}
+	imageCount := countOpenAIResponseImageOutputsFromJSONBytes(body)
+	if usageParsed {
+		body = s.applyHTTPCacheBilling(c, body, usage, imageCount)
+	}
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
 		c.Data(resp.StatusCode, contentType, body)
 	}
@@ -2800,7 +2811,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 		OpenAIUsage:      usage,
 		usage:            usage,
 		responseID:       extractOpenAIResponseIDFromJSONBytes(body),
-		imageCount:       countOpenAIResponseImageOutputsFromJSONBytes(body),
+		imageCount:       imageCount,
 		imageOutputSizes: collectOpenAIResponseImageOutputSizesFromJSONBytes(body),
 	}, nil
 }
@@ -2875,6 +2886,11 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 			contentType = "text/event-stream"
 		}
 	}
+	imageCount := countOpenAIImageOutputsFromSSEBody(bodyText)
+	if ok && openAICacheSuccessEvent(terminalType) {
+		body = httpCacheBilling(c).withTerminalUsage(body, terminalPayload)
+		body = s.applyHTTPCacheBilling(c, body, usage, imageCount)
+	}
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
 		// 上游的 Content-Type（text/event-stream）已复制到响应头，而 c.Data
 		// 不会覆盖已存在的 Content-Type，这里需显式设置为聚合后的类型。
@@ -2886,7 +2902,7 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		OpenAIUsage:      usage,
 		usage:            usage,
 		responseID:       extractOpenAIResponseIDFromJSONBytes(body),
-		imageCount:       countOpenAIImageOutputsFromSSEBody(bodyText),
+		imageCount:       imageCount,
 		imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText),
 	}, nil
 }

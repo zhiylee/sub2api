@@ -2,6 +2,47 @@ export default {
   promptCache: {
     models: '指令缓存优化模型',
     title: '缓存诊断',
+    legacyCompat: '兼容旧版 Sub2API',
+    legacyCompatHint: '仅对本账号优化列表中的模型及其别名生效。优化指令时，开启会在顶层 instructions 写入兼容短句，防止旧版上游补入默认指令。关闭则发送空字符串。',
+    compatHint: '固定使用相同的前置 developer 指令，顶层 instructions 分别发送空字符串和兼容短句，各测 3 轮。',
+    compatUnavailable: '仅有内置 Codex 模板的模型支持兼容性对照。',
+    instructionsByTurn: '顶层 instructions 输入 token（第 1 / 2 / 3 轮）',
+    recommendation: {
+      enable: '建议开启兼容。发送空字符串时，上游连续 3 轮都计入了额外的顶层指令。',
+      disable: '建议关闭兼容。空字符串组的顶层指令用量均为 0，后两轮缓存命中正常。',
+      inconclusive: '暂时无法判断是否需要兼容，建议保留当前设置。'
+    },
+    compatScope: '兼容开关会影响本账号优化列表中的所有模型及其别名。本次只测试了当前模型。',
+    apply: '应用建议',
+    confirmEnable: '将为此账号开启「兼容旧版 Sub2API」，发送兼容短句。',
+    confirmDisable: '将为此账号关闭「兼容旧版 Sub2API」，发送空字符串。',
+    confirmAdd: '同时将 {model} 加入优化列表。',
+    confirmApply: '确认应用建议',
+    subsidy: '缓存补贴',
+    subsidyHint: '上游汇总缓存为零或分项异常时不补贴。分项有效时，只累计开头连续命中的输入项，顶层字段单独计算。所有补贴均受命中率上限和最低毛利率约束，采购成本使用账号计费倍率。移除模型会清除对应补贴。',
+    removeSubsidy: '移出优化列表也会清除该模型的缓存补贴设置。',
+    subsidyLimit: '补贴后命中率上限（%）',
+    minMargin: '最低毛利率（%）',
+    missingAttribution: '保底缓存率（%）',
+    missingAttributionHint: '仅当上游有缓存命中但未提供分项时，按保底缓存率（如 95%）补贴缓存量。实际补贴受命中率上限和最低毛利率约束。用户只看到补贴后的计费缓存量。留空或填 0 关闭保底。',
+    usage: {
+      rule: '缓存处理',
+      status: '分项核对',
+      statuses: {
+        valid: '分项有效',
+        missing: '未提供分项',
+        invalid: '分项无效',
+        input_mismatch: '总输入不一致',
+        cached_mismatch: '分项缓存低于上游汇总'
+      },
+      instructions: '顶层指令 · 输入 / 缓存',
+      billed: '用户计费缓存读取',
+      upstream: '上游缓存读取',
+      subsidyTokens: '补贴缓存量',
+      savings: '用户少付',
+      cost: '采购成本（含倍率）',
+      margin: '实际毛利率'
+    },
     hint: '按映射后的上游模型生效，留空即关闭。选中后，缺少指令的普通对话会使用对应的内置 Codex 模板，可能改变上游默认行为。同步只刷新候选。',
     unsaved: '请先保存账号改动，再测试已保存的配置。',
     route: '请求模型 → 出站模型',
@@ -13,6 +54,7 @@ export default {
     dynamic: '固定 developer · 仅第 2 轮自定义指令',
     synthetic: '该模型没有内置模板。测试使用合成 developer 指令，双空请求保持原样。',
     run: {
+      compat: '兼容性对照 · 6 次',
       compare: '开关对照 · 6 次',
       saved: '按已保存配置 · 3 次',
       off: '原始转发 · 3 次',
@@ -24,6 +66,7 @@ export default {
     reload: '重新读取配置',
     empty: '尚未实测',
     result: {
+      compat: '空字符串 → 兼容短句',
       compare: '原始转发 → 开启优化',
       saved: '已保存配置实测',
       off: '原始转发实测',
@@ -63,13 +106,14 @@ export default {
     remove: '将此模型移出优化列表',
     enable: '将此模型加入优化列表',
     savedHint: '模型设置已保存，可按已保存配置实测。',
-    arm: { off: '关闭', on: '开启', saved: '已保存' },
+    arm: { off: '关闭', on: '开启', saved: '已保存', empty: '空字符串', short: '兼容短句' },
     rule: {
       unchanged: '原样转发',
+      continuation: '续接会话',
       move_template: '迁移模板',
-      reuse_developer: '保留开发者指令，补短句',
-      fill_template: '补模板和短句',
-      convert_system: '转换系统模板'
+      reuse_developer: '保留开发者指令',
+      fill_template: '补入模板',
+      convert_system: '将 system 消息转为 developer'
     }
   }
 }

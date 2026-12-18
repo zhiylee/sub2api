@@ -465,6 +465,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	turn int,
 	replayCollector *openAIWSToolCallReplayCollector,
 	writeClientMessage func([]byte) error,
+	beforeComplete ...func(*OpenAIForwardResult, []byte) []byte,
 ) (*OpenAIForwardResult, error) {
 	if s == nil {
 		return nil, errors.New("service is nil")
@@ -946,7 +947,13 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		// server_is_overloaded / slow_down 判致命并终止会话，改写后走客户端内置
 		// 重试。账号状态与终止事件判定（下方 handleOpenAIWSTerminalTransientFailure）
 		// 仍使用未改写的 upstreamMessage。
-		clientMessage := upstreamMessage
+		clientMessage := openAIClientProgressUsage(account, mappedModel, eventType, upstreamMessage)
+		var completed *OpenAIForwardResult
+		if len(beforeComplete) != 0 && openAICacheSuccessEvent(eventType) {
+			upstreamTerminalEvent = eventType
+			completed = resultWithUsage()
+			clientMessage = beforeComplete[0](completed, clientMessage)
+		}
 		if eventType == "error" || eventType == "response.failed" {
 			if rewritten, changed := sanitizeOpenAICapacityShedErrorCodeForClient(clientMessage); changed {
 				clientMessage = rewritten
@@ -1044,6 +1051,10 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				firstTokenMsValue,
 				clientDisconnected,
 			)
+			if completed != nil {
+				completed.Duration = time.Since(turnStart)
+				return completed, nil
+			}
 			return resultWithUsage(), nil
 		}
 	}

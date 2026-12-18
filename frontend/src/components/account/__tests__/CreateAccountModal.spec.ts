@@ -245,6 +245,41 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.unmount()
   })
 
+  it('opts into cache subsidies per optimized model and upstream Fast pricing independently', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.find('[data-testid="openai-upstream-free-fast-toggle"]').exists()).toBe(false)
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('OpenAI')
+    await wrapper.get('form input[type="password"]').setValue('test-api-key')
+    const free = wrapper.get('[data-testid="openai-upstream-free-fast-toggle"]')
+    expect(free.attributes('aria-checked')).toBe('false')
+    await free.trigger('click')
+    const settings = wrapper.get('[data-testid="prompt-cache-settings"]')
+    const compat = settings.get('[data-testid="cache-legacy-compat"]')
+    expect(compat.attributes('aria-checked')).toBe('true')
+    await compat.trigger('click')
+    expect(settings.find('[data-testid="cache-subsidy-toggle"]').exists()).toBe(false)
+    await settings.get('[data-testid="model-whitelist-selector"]').trigger('click')
+    const subsidy = settings.get('[data-testid="cache-subsidy-toggle"]')
+    expect(subsidy.attributes('aria-checked')).toBe('false')
+    await subsidy.trigger('click')
+    const fallback = settings.get<HTMLInputElement>('[data-testid="cache-subsidy-missing-attribution"]')
+    expect(fallback.element.value).toBe('')
+    await fallback.setValue('90')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = createAccountMock.mock.lastCall?.[0].extra
+    expect(extra).toMatchObject({
+      openai_prompt_cache_models: ['public-glm'],
+      openai_prompt_cache_legacy_compat: false,
+      openai_cache_subsidy: { 'public-glm': { limit_percent: 91, min_margin_percent: 15, missing_attribution_percent: 90 } },
+      openai_upstream_free_fast: true
+    })
+    expect(extra).not.toHaveProperty('openai_free_fast')
+    wrapper.unmount()
+  })
+
   it('defaults Alpha Search on for new OpenAI API Key accounts and saves opt-out', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')

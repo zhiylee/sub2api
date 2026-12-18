@@ -472,6 +472,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			//（零转换，adaptive 账号由该链直转供应商原生 CC 端点），响应写回与
 			// failover 错误信封都由该链完成，错误信封已是 OpenAI CC 风格，不再二次
 			// 包装。defaultMappedModel 传 ""，与 OpenAI handler CC 路径一致。
+			service.BeginOpenAICacheBilling(c, attemptCtx, account, apiKey, clientRequestedUsageFields(c, billingChannelMapping, reqModel, ""), pricingAt)
 			openAIResult, delegateErr := h.openAIGatewayService.ForwardAsChatCompletions(
 				attemptCtx, c, account, forwardBody, poolPromptCacheKey, "")
 			delegated = true

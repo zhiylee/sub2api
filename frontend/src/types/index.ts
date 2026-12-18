@@ -1299,6 +1299,7 @@ export interface Account {
   opencode_go_usage?: OpenCodeGoUsageState
   // Extra fields including Codex usage, OpenAI compact capability, and model-level rate limits.
   extra?: (CodexUsageSnapshot & OpenAICompactState & {
+    openai_prompt_cache_legacy_compat?: boolean
     model_rate_limits?: Record<string, { rate_limited_at: string; rate_limit_reset_at: string }>
     antigravity_credits_overages?: Record<string, { activated_at: string; active_until: string }>
     upstream_billing_probe_enabled?: boolean
@@ -1925,7 +1926,20 @@ export interface UsageLogAccountSummary {
   name: string
 }
 
+export interface OpenAICacheDetails {
+  upstream_cache_read_tokens: number
+  attributed_cached_tokens: number | null
+  instructions_tokens: number | null
+  instructions_cached_tokens: number | null
+  prompt_cache_rule: string
+  cache_subsidy_tokens: number
+  cache_subsidy_cost: number
+  cache_subsidy_upstream_cost: number | null
+  attribution_status: 'valid' | 'missing' | 'invalid' | 'input_mismatch' | 'cached_mismatch'
+}
+
 export interface AdminUsageLog extends UsageLog {
+  openai_cache_details?: OpenAICacheDetails | null
   upstream_model?: string | null
   upstream_reasoning_effort?: string | null
   upstream_response_model?: string | null

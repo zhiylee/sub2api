@@ -529,6 +529,7 @@ import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
 import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vue'
 import AccountTestModal from '@/components/admin/account/AccountTestModal.vue'
+import { applyPromptCacheModels, cacheSubsidies, promptCacheLegacyCompat, promptCacheModels } from '@/components/account/openAIPromptCache'
 import AccountStatsModal from '@/components/admin/account/AccountStatsModal.vue'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
@@ -2339,9 +2340,16 @@ const handleProbeUpstreamBilling = async (account: Account) => {
 // 保留账号引用，避免重置编辑弹窗中尚未保存的其他字段。
 const handleAccountCacheUpdated = (updated: Account) => {
   const row = accounts.value.find(account => account.id === updated.id)
-  if (!row) return
-  row.extra = { ...row.extra, openai_prompt_cache_models: updated.extra?.openai_prompt_cache_models }
-  row.updated_at = updated.updated_at
+  const models = promptCacheModels(updated.extra)
+  const compat = promptCacheLegacyCompat(updated.extra)
+  const subsidies = cacheSubsidies(updated.extra)
+  for (const account of [row, edAcc.value, testingAcc.value]) {
+    if (account?.id !== updated.id) continue
+    const extra = { ...account.extra }
+    applyPromptCacheModels(extra, models, subsidies, compat)
+    account.extra = extra
+    account.updated_at = updated.updated_at
+  }
 }
 
 const handleAccountUpdated = (updatedAccount: Account) => {

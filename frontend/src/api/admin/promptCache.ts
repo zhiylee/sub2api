@@ -2,11 +2,19 @@ import { apiClient, buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
 
 export type CacheScenario = 'missing' | 'top' | 'dev' | 'dynamic'
-export type CacheAction = 'inspect' | 'compare' | CacheRound['arm']
+export type CacheAction = 'inspect' | 'compare' | 'off' | 'on' | 'saved' | 'compat'
+export type CacheRecommendation = 'enable' | 'disable' | 'inconclusive'
+
+export type CacheSubsidies = Record<string, {
+  limit_percent: number
+  min_margin_percent: number
+  missing_attribution_percent?: number
+}>
 
 export interface CacheSettings {
   final_model: string
   enabled: boolean
+  legacy_compat: boolean
   has_template: boolean
   aliases: string[]
   version: string
@@ -14,7 +22,7 @@ export interface CacheSettings {
 }
 
 export interface CacheRound {
-  arm: 'off' | 'on' | 'saved'
+  arm: 'off' | 'on' | 'saved' | 'empty' | 'short'
   turn: number
   input_tokens: number | null
   cached_tokens: number | null
@@ -30,7 +38,7 @@ export interface CacheRound {
 type TestEvent =
   | { type: 'test_start'; data: CacheSettings }
   | { type: 'cache_round'; data: CacheRound }
-  | { type: 'test_complete'; success: boolean }
+  | { type: 'test_complete'; success: boolean; data?: { recommendation: CacheRecommendation } }
   | { type: 'error'; error: string }
 
 export async function* streamCacheTest(
@@ -73,13 +81,24 @@ export async function* streamCacheTest(
   }
 }
 
-export async function saveCacheModel(accountId: number, model: string, current: CacheSettings) {
-  const { data } = await apiClient.put<{ models: string[]; version: string; updated_at: string }>(
+export async function saveCacheModel(
+  accountId: number,
+  model: string,
+  current: CacheSettings,
+  changes: { enabled: boolean; legacy_compat?: boolean }
+) {
+  const { data } = await apiClient.put<{
+    models: string[]
+    subsidies?: CacheSubsidies
+    version: string
+    updated_at: string
+    legacy_compat: boolean
+  }>(
     `/admin/accounts/${accountId}/prompt-cache-model`, {
       model_id: model,
       final_model: current.final_model,
       version: current.version,
-      enabled: !current.enabled
+      ...changes
     }
   )
   return data

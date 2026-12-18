@@ -744,10 +744,6 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 				data = string(stampedData)
 				line = "data: " + data
 			}
-			// Replace model in response if needed.
-			if needModelReplace {
-				line = s.replaceModelInSSELine(line, mappedModel, originalModel)
-			}
 			startsClientOutput := forceFlushFailedEvent || openAIStreamDataStartsClientOutput(data, eventType)
 			startsVisibleOutput := openAIStreamDataStartsVisibleOutput(data, eventType)
 			startsTTFTOutput := openAIStreamDataStartsTTFT(data, eventType, forceFlushFailedEvent, ttftMode)
@@ -779,6 +775,15 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 				return
 			}
 
+			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
+			if !sawFailedEvent {
+				if out := s.applySSECacheBilling(c, eventType, dataBytes, usage, imageCounter.Count()); !bytes.Equal(out, dataBytes) {
+					line = "data: " + string(out)
+				}
+			}
+			if needModelReplace {
+				line = s.replaceModelInSSELine(line, mappedModel, originalModel)
+			}
 			// 写入客户端（客户端断开后继续 drain 上游）
 			if !clientDisconnected && !failureDelivered && !suppressCurrentEvent {
 				shouldFlush := queueDrained && (clientOutputStarted || startsClientOutput)
@@ -802,7 +807,6 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 				firstTokenMs = &ms
 				stopFirstOutputTimer()
 			}
-			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
 			return
 		}
 
@@ -1473,22 +1477,12 @@ func extractOpenAIUsageFromJSONBytes(body []byte) (OpenAIUsage, bool) {
 	// {"data":{"choices": [...], "usage": {...}}, "success":true}。
 	// 按优先级先保留原有路径，再尝试兼容层 data 包装，
 	// 避免同步请求能正常返回但用量被静默记录为 0。
-	candidates := []struct {
-		usagePath      string
-		imageUsagePath string
-	}{
-		{usagePath: "usage", imageUsagePath: "tool_usage.image_gen"},
-		{usagePath: "response.usage", imageUsagePath: "response.tool_usage.image_gen"},
-		{usagePath: "data.usage", imageUsagePath: "data.tool_usage.image_gen"},
-		{usagePath: "data.response.usage", imageUsagePath: "data.response.tool_usage.image_gen"},
+	path, value := openAIResponseUsagePath(body)
+	usage, ok := openAIUsageFromGJSON(value)
+	if ok {
+		mergeHostedImageGenToolUsage(gjson.GetBytes(body, strings.TrimSuffix(path, "usage")+"tool_usage.image_gen"), &usage)
 	}
-	for _, candidate := range candidates {
-		if usage, ok := openAIUsageFromGJSON(gjson.GetBytes(body, candidate.usagePath)); ok {
-			mergeHostedImageGenToolUsage(gjson.GetBytes(body, candidate.imageUsagePath), &usage)
-			return usage, true
-		}
-	}
-	return OpenAIUsage{}, false
+	return usage, ok
 }
 
 // openAIResponsesCompletedEventIsEmpty reports whether a response.completed /
@@ -1951,6 +1945,8 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		c.Writer.Header().Set("Content-Type", contentType)
 	}
 
+	imageCount := countOpenAIResponseImageOutputsFromJSONBytes(body)
+	body = s.applyHTTPCacheBilling(c, body, usage, imageCount)
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
 		c.Data(resp.StatusCode, contentType, body)
 	}
@@ -1959,7 +1955,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		OpenAIUsage:      usage,
 		usage:            usage,
 		responseID:       extractOpenAIResponseIDFromJSONBytes(body),
-		imageCount:       countOpenAIResponseImageOutputsFromJSONBytes(body),
+		imageCount:       imageCount,
 		imageOutputSizes: collectOpenAIResponseImageOutputSizesFromJSONBytes(body),
 		searchCount:      countGrokNativeSearchCallsFromJSONBytes(body),
 	}, nil
@@ -2063,6 +2059,11 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 			contentType = "text/event-stream"
 		}
 	}
+	imageCount := countOpenAIImageOutputsFromSSEBody(bodyText)
+	if ok && openAICacheSuccessEvent(terminalType) {
+		body = httpCacheBilling(c).withTerminalUsage(body, terminalPayload)
+		body = s.applyHTTPCacheBilling(c, body, usage, imageCount)
+	}
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
 		// 上游的 Content-Type（text/event-stream）已复制到响应头，而 c.Data
 		// 不会覆盖已存在的 Content-Type，这里需显式设置为聚合后的类型。
@@ -2074,7 +2075,7 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		OpenAIUsage:      usage,
 		usage:            usage,
 		responseID:       extractOpenAIResponseIDFromJSONBytes(body),
-		imageCount:       countOpenAIImageOutputsFromSSEBody(bodyText),
+		imageCount:       imageCount,
 		imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText),
 		searchCount:      countGrokNativeSearchCallsFromSSEBody(bodyText),
 	}, nil

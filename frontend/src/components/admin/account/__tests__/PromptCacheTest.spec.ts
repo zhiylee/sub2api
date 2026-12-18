@@ -9,7 +9,7 @@ import { applyPromptCacheModels, promptCacheModels, supportsPromptCacheTest } fr
 
 vi.mock('@/api/client', () => ({ apiClient: { put: vi.fn() }, buildApiUrl: (url: string) => url }))
 const account = { id: 18, name: 'test', platform: 'openai', type: 'apikey', extra: { untouched: 123 } } as unknown as Account
-const info = { final_model: 'gpt-6.3-astra', enabled: false, has_template: true, aliases: ['alias'], version: 'old', baseline_key: 'initial' }
+const info = { final_model: 'gpt-6.3-astra', enabled: false, legacy_compat: true, has_template: true, aliases: ['alias'], version: 'old', baseline_key: 'initial' }
 const start = (data = info) => ({ type: 'test_start', data })
 const complete = { type: 'test_complete', success: true }
 const rows = (arm: string, cached = 2500) => [1, 2, 3].map(turn => ({
@@ -56,7 +56,7 @@ describe('PromptCacheTest', () => {
       .mockResolvedValueOnce(response(start(), ...off, ...rows('on'), complete))
       .mockResolvedValueOnce(response(start({ ...info, enabled: true, version: 'new' }), ...rows('saved'), complete))
     vi.stubGlobal('fetch', fetch)
-    vi.mocked(apiClient.put).mockResolvedValue({ data: { models: [info.final_model], version: 'new' } })
+    vi.mocked(apiClient.put).mockResolvedValue({ data: { models: [info.final_model], version: 'new', legacy_compat: true } })
     const wrapper = mountPanel()
     await flushPromises()
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ model_id: 'input-model', mode: 'prompt_cache', action: 'inspect' })
@@ -89,6 +89,66 @@ describe('PromptCacheTest', () => {
     expect(history.attributes('open')).toBeUndefined()
     expect(wrapper.text()).toContain('对照基线')
   })
+  it.each([
+    { recommendation: 'enable', enabled: false, legacyCompat: true, emptyTokens: 240 },
+    { recommendation: 'disable', enabled: true, legacyCompat: false, emptyTokens: 0 }
+  ] as const)('独立对照后确认应用 $recommendation，保留已优化模型', async ({ recommendation, enabled, legacyCompat, emptyTokens }) => {
+    const metadata = start({ ...info, enabled, legacy_compat: !legacyCompat })
+    const arm = (name: string, tokens: number) => rows(name).map(({ type, data }) => ({
+      type, data: { ...data, input_tokens: 3000 + tokens, instructions_tokens: tokens, rule: 'reuse_developer' }
+    }))
+    const fetch = vi.fn().mockResolvedValueOnce(response(metadata, complete))
+      .mockResolvedValueOnce(response(metadata, ...arm('empty', emptyTokens), ...arm('short', 7), { ...complete, data: { recommendation } }))
+    vi.stubGlobal('fetch', fetch)
+    const models = ['other', info.final_model]
+    vi.mocked(apiClient.put).mockResolvedValue({ data: { models, version: 'new', legacy_compat: legacyCompat } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.get('[data-testid="cache-scenario"]').setValue('dynamic')
+    await wrapper.get('[data-testid="cache-compat"]').trigger('click')
+    await flushPromises()
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ mode: 'prompt_cache', model_id: 'input-model', action: 'compat', version: 'old' })
+    expect(wrapper.findAll('tbody tr')).toHaveLength(6)
+    expect(wrapper.text()).toContain([emptyTokens, emptyTokens, emptyTokens].join(' / '))
+    expect(wrapper.text()).toContain('7 / 7 / 7')
+    expect(wrapper.text()).not.toContain('补短句')
+    expect(wrapper.get('[data-testid="cache-recommendation"]').text()).toBe(labels.promptCache.recommendation[recommendation])
+    await wrapper.get('[data-testid="cache-apply-compat"]').trigger('click')
+    expect(wrapper.text()).toContain(labels.promptCache.compatScope)
+    expect(wrapper.text().includes('同时将')).toBe(!enabled)
+    expect(wrapper.text()).not.toContain(labels.promptCache.removeSubsidy)
+    expect(apiClient.put).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="cache-confirm"]').trigger('click')
+    await flushPromises()
+    expect(apiClient.put).toHaveBeenCalledWith('/admin/accounts/18/prompt-cache-model', {
+      model_id: 'input-model', final_model: info.final_model, enabled: true, version: 'old', legacy_compat: legacyCompat
+    })
+    expect(wrapper.emitted('updated')?.[0][0]).toMatchObject({
+      extra: { untouched: 123, openai_prompt_cache_models: models, openai_prompt_cache_legacy_compat: legacyCompat }
+    })
+    expect(wrapper.find('[data-testid="cache-apply-compat"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="cache-toggle"]').text()).toBe(labels.promptCache.remove)
+  })
+
+  it('兼容性对照未得出明确结论时仅保留手动调整模型的入口', async () => {
+    const end = { ...complete, data: { recommendation: 'inconclusive' } }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(start(), complete))
+      .mockResolvedValueOnce(response(start(), ...rows('empty', 0), ...rows('short'), end))
+      .mockResolvedValueOnce(response(start(), rows('empty')[0], end)))
+    const wrapper = mountPanel()
+    await flushPromises()
+    for (const count of [6, 1]) {
+      await wrapper.get('[data-testid="cache-compat"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.findAll('tbody tr')).toHaveLength(count)
+      expect(wrapper.text()).toContain(labels.promptCache.recommendation.inconclusive)
+      expect(wrapper.find('[data-testid="cache-apply-compat"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="cache-toggle"]').exists()).toBe(true)
+    }
+    expect(apiClient.put).not.toHaveBeenCalled()
+    expect(wrapper.emitted('updated')).toBeUndefined()
+  })
+
   it('缺少缓存字段不作为零值计入收益，无模板时不提供双空', async () => {
     const metadata = start({ ...info, has_template: false })
     const bad = rows('on')
@@ -98,6 +158,7 @@ describe('PromptCacheTest', () => {
     const wrapper = mountPanel()
     await flushPromises()
     expect(wrapper.get('option[value="missing"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="cache-compat"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-testid="cache-compare"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('未知')
@@ -208,6 +269,17 @@ describe('PromptCacheTest', () => {
     await flushPromises()
     expect(fetch.mock.calls[1][1].signal.aborted).toBe(true)
     expect(wrapper.text()).toContain('已停止')
+  })
+  it('旧响应省略补贴时仅保留仍在列表中的规则，显式空对象清空补贴', () => {
+    const rule = { limit_percent: 95, min_margin_percent: 20 }
+    const extra = {
+      openai_prompt_cache_models: ['a', 'b'],
+      openai_cache_subsidy: { a: rule, b: rule }
+    }
+    applyPromptCacheModels(extra, ['b'], undefined)
+    expect(extra.openai_cache_subsidy).toEqual({ b: rule })
+    applyPromptCacheModels(extra, ['b'], {})
+    expect(extra.openai_cache_subsidy).toEqual({})
   })
   it('账号独立、空列表关闭、只提供 Responses 诊断', () => {
     const original = { ...account.extra }

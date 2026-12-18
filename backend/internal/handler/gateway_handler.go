@@ -1107,6 +1107,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				// failover 错误信封都由该链完成，错误信封已是 Anthropic 风格，不再二次包装。
 				// promptCacheKey 传 ""（内部按 cache_control / metadata 会话种子兜底）；
 				// defaultMappedModel 与 OpenAI handler Messages 路径同源。
+				service.BeginOpenAICacheBilling(c, requestCtx, account, currentAPIKey, clientRequestedUsageFields(c, billingChannelMapping, reqModel, ""), pricingAt)
 				openAIResult, delegateErr := h.openAIGatewayService.ForwardAsAnthropic(
 					requestCtx, c, account, attemptBody, "",
 					strings.TrimSpace(resolveOpenAIMessagesDispatchMappedModel(c, schedAPIKey, reqModel)))
@@ -1883,7 +1884,7 @@ func (h *GatewayHandler) Usage(c *gin.Context) {
 	var modelStats any
 	if h.usageService != nil {
 		if stats, err := h.usageService.GetAPIKeyModelStats(ctx, apiKey.ID, startTime, endTime); err == nil && len(stats) > 0 {
-			modelStats = stats
+			modelStats = userModelStatsFromUsageStats(stats)
 		}
 	}
 

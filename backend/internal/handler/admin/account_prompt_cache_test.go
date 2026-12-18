@@ -23,8 +23,10 @@ func (r *cacheModelTestRepo) GetByID(context.Context, int64) (*service.Account, 
 	return r.account, nil
 }
 
-func (r *cacheModelTestRepo) UpdateOpenAIPromptCacheModels(_ context.Context, account *service.Account, models []string) (time.Time, error) {
-	account.Extra["openai_prompt_cache_models"] = models
+func (r *cacheModelTestRepo) UpdateOpenAIPromptCacheSettings(_ context.Context, account *service.Account, updates map[string]any) (time.Time, error) {
+	for key, value := range updates {
+		account.Extra[key] = value
+	}
 	return time.Now(), nil
 }
 
@@ -52,11 +54,19 @@ func TestAccountHandlerPromptCacheInspectAndDisable(t *testing.T) {
 	line, _, _ := strings.Cut(inspect.Body.String(), "\n")
 	info := gjson.Get(strings.TrimPrefix(line, "data: "), "data")
 	require.True(t, info.Get("enabled").Bool())
+	require.Equal(t, "true", info.Get("legacy_compat").Raw)
 	require.Equal(t, "gpt-6.3-astra", info.Get("final_model").String())
 	payload := `{"model_id":"alias","final_model":"gpt-6.3-astra","version":"` + info.Get("version").String() + `","enabled":false}`
 	saved := call(http.MethodPut, "prompt-cache-model", payload)
 	require.Equal(t, http.StatusOK, saved.Code)
 	require.JSONEq(t, `["other"]`, gjson.Get(saved.Body.String(), "data.models").Raw)
+	require.Equal(t, "true", gjson.Get(saved.Body.String(), "data.legacy_compat").Raw)
 	require.Equal(t, http.StatusConflict, call(http.MethodPut, "prompt-cache-model", payload).Code)
+	payload = `{"model_id":"alias","final_model":"gpt-6.3-astra","version":"` + gjson.Get(saved.Body.String(), "data.version").String() + `","enabled":true,"legacy_compat":false}`
+	saved = call(http.MethodPut, "prompt-cache-model", payload)
+	require.Equal(t, http.StatusOK, saved.Code)
+	require.JSONEq(t, `["other","gpt-6.3-astra"]`, gjson.Get(saved.Body.String(), "data.models").Raw)
+	require.Equal(t, "false", gjson.Get(saved.Body.String(), "data.legacy_compat").Raw)
+	require.Equal(t, false, repo.account.Extra[service.OpenAIPromptCacheLegacyCompatExtraKey])
 	require.Equal(t, http.StatusBadRequest, call(http.MethodPost, "test", `{"mode":"prompt_cache",`).Code)
 }

@@ -1225,6 +1225,23 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
+  it.each([true, false])('只对 OpenAI API Key 批量设置上游免费 Fast 为 %s', async (enabled) => {
+    const mixed = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
+    expect(mixed.find('#bulk-edit-openai-upstream-free-fast-enabled').exists()).toBe(false)
+    mixed.unmount()
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    const toggle = wrapper.get('[data-testid="openai-upstream-free-fast-toggle"]')
+    expect(toggle.attributes()).toHaveProperty('disabled')
+    await wrapper.get('#bulk-edit-openai-upstream-free-fast-enabled').setValue(true)
+    if (enabled) await toggle.trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_upstream_free_fast: enabled }
+    })
+    wrapper.unmount()
+  })
+
   it('仅对全 OpenAI API Key 账号显示忽略上游 default 档位降级开关并独立提交布尔值', async () => {
     const nonApiKey = mountModal({
       selectedPlatforms: ['openai'],

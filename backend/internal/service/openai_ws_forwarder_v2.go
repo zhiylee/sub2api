@@ -671,6 +671,21 @@ readLoop:
 			parseOpenAIWSResponseUsageFromCompletedEvent(message, usage)
 		}
 		imageCounter.AddSSEData(message)
+		if isTerminalEvent && openAICacheSuccessEvent(eventType) {
+			if b := httpCacheBilling(c); b != nil {
+				terminal := resultWithUsage()
+				terminal.BillingModel = b.result.BillingModel
+				terminal.ImageCount = imageCounter.Count()
+				b.result = *terminal
+				message = s.applyCacheBilling(ctx, &b.input, b.rule, message)
+				*usage = b.result.Usage
+				if !reqStream {
+					responseField = gjson.GetBytes(message, "response")
+				}
+			}
+		} else if reqStream {
+			message = openAIClientProgressUsage(account, mappedModel, eventType, message)
+		}
 
 		if eventType == "error" || eventType == "response.failed" {
 			markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage)
@@ -772,6 +787,9 @@ readLoop:
 		} else {
 			if responseField.Exists() && responseField.Type == gjson.JSON {
 				finalResponse = []byte(responseField.Raw)
+				if openAICacheSuccessEvent(eventType) {
+					finalResponse = httpCacheBilling(c).withTerminalUsage(finalResponse, message)
+				}
 			}
 		}
 

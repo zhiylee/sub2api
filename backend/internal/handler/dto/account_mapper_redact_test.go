@@ -93,6 +93,17 @@ func TestAccountFromServiceShallow_RedactsOllamaCloudManagedExtra(t *testing.T) 
 	require.Contains(t, src.Extra, service.OllamaCloudUsageSessionExtraKey)
 }
 
+func TestAccountFromServiceShallow_OpenAICacheSubsidyModelAlias(t *testing.T) {
+	rule := map[string]any{"limit_percent": 91, "min_margin_percent": 15}
+	src := &service.Account{Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Extra: map[string]any{
+		"openai_prompt_cache_models":       []string{"gpt-6.3-astra-xhigh"},
+		service.OpenAICacheSubsidyExtraKey: map[string]any{"gpt-6.3-astra": rule},
+	}}
+	got := AccountFromServiceShallow(src)
+	require.Equal(t, map[string]any{"gpt-6.3-astra-xhigh": rule}, got.Extra[service.OpenAICacheSubsidyExtraKey])
+	require.Equal(t, map[string]any{"gpt-6.3-astra": rule}, src.Extra[service.OpenAICacheSubsidyExtraKey])
+}
+
 func TestAccountFromServiceShallow_NilCredentialsOmitsStatus(t *testing.T) {
 	src := &service.Account{ID: 1, Name: "n", Platform: "anthropic", Type: "oauth"}
 	got := AccountFromServiceShallow(src)

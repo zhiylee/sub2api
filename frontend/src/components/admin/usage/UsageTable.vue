@@ -211,15 +211,22 @@
               </div>
             </div>
             <!-- Token Detail Tooltip -->
-            <div
-              class="group relative"
-              @mouseenter="showTokenTooltip($event, row)"
-              @mouseleave="hideTokenTooltip"
+            <button
+              type="button"
+              class="group relative rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
+              :aria-label="t('usage.tokenDetails')"
+              :aria-describedby="tokenTooltipData === row ? tokenTooltipId : undefined"
+              @pointerenter="$event.pointerType !== 'touch' && showTokenTooltip($event, row)"
+              @pointerleave="$event.pointerType !== 'touch' && hideTokenTooltip()"
+              @focus="showTokenTooltip($event, row)"
+              @click="showTokenTooltip($event, row)"
+              @blur="hideTokenTooltip"
+              @keydown.esc.stop="hideTokenTooltip"
             >
-              <div class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-blue-100 dark:bg-gray-700 dark:group-hover:bg-blue-900/50">
+              <span class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-blue-100 dark:bg-gray-700 dark:group-hover:bg-blue-900/50">
                 <Icon name="infoCircle" size="xs" class="text-gray-400 group-hover:text-blue-500 dark:text-gray-500 dark:group-hover:text-blue-400" />
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
         </template>
 
@@ -341,6 +348,8 @@
   <Teleport to="body">
     <div
       v-if="tokenTooltipVisible"
+      :id="tokenTooltipId"
+      role="tooltip"
       ref="tokenTooltipEl"
       class="fixed z-[9999] pointer-events-none"
       :style="{
@@ -416,8 +425,8 @@
               </span>
               <span class="font-medium text-rose-400">{{ tokenTooltipData.cache_creation_1h_tokens > 0 ? t('usage.cacheTtlOverridden1h') : t('usage.cacheTtlOverridden5m') }}</span>
             </div>
-            <div v-if="tokenTooltipData && tokenTooltipData.cache_read_tokens > 0" class="flex items-center justify-between gap-4">
-              <span class="text-gray-400">{{ t('admin.usage.cacheReadTokens') }}</span>
+            <div v-if="tokenTooltipData && (tokenTooltipData.cache_read_tokens > 0 || (showAccountBilling && tokenTooltipData.openai_cache_details))" class="flex items-center justify-between gap-4">
+              <span class="text-gray-400">{{ t(showAccountBilling && tokenTooltipData.openai_cache_details ? 'admin.promptCache.usage.billed' : 'admin.usage.cacheReadTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.cache_read_tokens.toLocaleString() }}</span>
             </div>
           </div>
@@ -425,8 +434,19 @@
             <span class="text-gray-400">{{ t('usage.totalTokens') }}</span>
             <span class="font-semibold text-blue-400">{{ ((tokenTooltipData?.input_tokens || 0) + (tokenTooltipData?.output_tokens || 0) + (tokenTooltipData?.cache_creation_tokens || 0) + (tokenTooltipData?.cache_read_tokens || 0)).toLocaleString() }}</span>
           </div>
+          <OpenAICacheUsage
+            v-if="showAccountBilling && tokenTooltipData?.openai_cache_details"
+            :details="tokenTooltipData.openai_cache_details"
+            :actual-cost="tokenTooltipData.actual_cost"
+          />
         </div>
-        <div class="absolute right-full top-1/2 h-0 w-0 -translate-y-1/2 border-b-[6px] border-r-[6px] border-t-[6px] border-b-transparent border-r-gray-900 border-t-transparent dark:border-r-gray-800"></div>
+        <div
+          v-if="tokenTooltipPosition.arrow"
+          aria-hidden="true"
+          class="absolute h-0 w-0 -translate-y-1/2 border-y-[6px] border-y-transparent"
+          :class="tokenTooltipPosition.arrow === 'left' ? 'right-full border-r-[6px] border-r-gray-900 dark:border-r-gray-800' : 'left-full border-l-[6px] border-l-gray-900 dark:border-l-gray-800'"
+          :style="{ top: tokenTooltipPosition.arrowY + 'px' }"
+        ></div>
       </div>
     </div>
   </Teleport>
@@ -631,6 +651,7 @@ import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import UsageServiceTierBadge from './UsageServiceTierBadge.vue'
+import OpenAICacheUsage from './OpenAICacheUsage.vue'
 import UsageServiceTierDiscount from './UsageServiceTierDiscount.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
@@ -762,10 +783,11 @@ const tooltipPosition = ref({ x: 0, y: 0, arrow: '', arrowY: 0 })
 const tooltipData = shallowRef<AdminUsageLog | null>(null)
 
 // Tooltip state - token
+const tokenTooltipId = useId()
 const tokenTooltipVisible = ref(false)
-const tokenTooltipPosition = ref({ x: 0, y: 0 })
+const tokenTooltipPosition = ref({ x: 0, y: 0, arrow: '', arrowY: 0 })
 const tokenTooltipEl = ref<HTMLElement | null>(null)
-const tokenTooltipData = ref<AdminUsageLog | null>(null)
+const tokenTooltipData = shallowRef<AdminUsageLog | null>(null)
 
 const getRequestTypeLabel = (row: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(row)
@@ -815,27 +837,17 @@ const getUsageTooltipPosition = (
   side
 )
 
-// Cost tooltip functions
-const showTooltip = async (event: Event, row: AdminUsageLog) => {
-  const target = event.currentTarget as HTMLElement
-  const rect = target.getBoundingClientRect()
-  tooltipData.value = row
-  tooltipPosition.value = { x: 0, y: 0, arrow: '', arrowY: 0 }
-  await nextTick()
-  if (!costTooltip.value || tooltipData.value !== row) return
-
-  const box = costTooltip.value.getBoundingClientRect()
+const positionUsageTooltip = (rect: DOMRect, box: DOMRect) => {
   const { left, top } = getUsageTooltipPosition(rect, box)
   const onRight = left >= rect.right
   const onLeft = left + box.width <= rect.left
   if (!onRight && !onLeft) {
     // A narrow viewport may have room above or below the trigger instead.
     const vertical = getUsageTooltipPosition(rect, box, 'top')
-    tooltipPosition.value = { x: vertical.left, y: vertical.top, arrow: '', arrowY: 0 }
-    return
+    return { x: vertical.left, y: vertical.top, arrow: '', arrowY: 0 }
   }
   const anchorY = (rect.top + rect.bottom) / 2
-  tooltipPosition.value = {
+  return {
     x: left,
     y: top,
     arrow: onRight ? 'left' : 'right',
@@ -843,21 +855,30 @@ const showTooltip = async (event: Event, row: AdminUsageLog) => {
   }
 }
 
+// Cost tooltip functions
+const showTooltip = async (event: Event, row: AdminUsageLog) => {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  tooltipData.value = row
+  tooltipPosition.value = { x: 0, y: 0, arrow: '', arrowY: 0 }
+  await nextTick()
+  if (!costTooltip.value || tooltipData.value !== row) return
+  tooltipPosition.value = positionUsageTooltip(rect, costTooltip.value.getBoundingClientRect())
+}
+
 const hideTooltip = () => {
   tooltipData.value = null
 }
 
 // Token tooltip functions
-const showTokenTooltip = async (event: MouseEvent, row: AdminUsageLog) => {
+const showTokenTooltip = async (event: Event, row: AdminUsageLog) => {
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
   tokenTooltipData.value = row
   tokenTooltipVisible.value = true
-  tokenTooltipPosition.value = { x: 0, y: 0 }
+  tokenTooltipPosition.value = { x: 0, y: 0, arrow: '', arrowY: 0 }
   await nextTick()
-  if (!tokenTooltipEl.value) return
-  const { left, top } = getUsageTooltipPosition(rect, tokenTooltipEl.value.getBoundingClientRect())
-  tokenTooltipPosition.value = { x: left, y: top }
+  if (!tokenTooltipEl.value || tokenTooltipData.value !== row) return
+  tokenTooltipPosition.value = positionUsageTooltip(rect, tokenTooltipEl.value.getBoundingClientRect())
 }
 
 const hideTokenTooltip = () => {

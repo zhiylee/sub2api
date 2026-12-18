@@ -91,9 +91,9 @@ func openAIPromptCacheModels(account *Account) []string {
 }
 
 // 不把出站副本写回请求视图，重试时继续使用原始 input。
-func openAIPromptCacheHTTPBody(c *gin.Context, account *Account, model string, body []byte, compact bool) ([]byte, bool) {
+func openAIPromptCacheHTTPBody(c *gin.Context, account *Account, model string, body []byte, compact bool) ([]byte, string) {
 	if compact || account == nil || !account.IsOpenAIApiKey() {
-		return body, false
+		return body, ""
 	}
 	out, rule := applyOpenAIPromptCache(account, model, body)
 	if c != nil {
@@ -103,7 +103,7 @@ func openAIPromptCacheHTTPBody(c *gin.Context, account *Account, model string, b
 			c.Set(openAIPromptCacheInputKey, nil)
 		}
 	}
-	return out, rule != ""
+	return out, rule
 }
 
 func promptCachePrefixItem(typ string) bool {

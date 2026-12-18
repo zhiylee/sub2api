@@ -8,11 +8,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func (*userUsageRepoCapture) GetAPIKeyDashboardStats(context.Context, int64) (*usagestats.UserDashboardStats, error) {
+	return &usagestats.UserDashboardStats{}, nil
+}
+
+func TestUsageAPIKeyModelStatsOmitAccountCost(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
+	c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{ID: 1, Quota: 50})
+	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 2})
+	repo := &userUsageRepoCapture{modelStats: []usagestats.ModelStat{{Model: "gpt-6.3-astra", CacheReadTokens: 7605, ActualCost: 0.0011586, AccountCost: 0.00083162}}}
+	h := &GatewayHandler{usageService: service.NewUsageService(repo, nil, nil, nil)}
+	h.Usage(c)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"cache_read_tokens":7605`)
+	require.Contains(t, rec.Body.String(), `"actual_cost":0.0011586`)
+	require.NotContains(t, rec.Body.String(), "account_cost")
+}
 
 func TestUsageUnrestrictedIncludesWeeklyWindowStart(t *testing.T) {
 	gin.SetMode(gin.TestMode)

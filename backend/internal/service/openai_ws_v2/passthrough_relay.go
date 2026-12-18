@@ -91,6 +91,10 @@ type RelayOptions struct {
 	// Nil keeps the built-in delta-based rule.
 	IsFirstTokenEvent func(eventType string, message []byte) bool
 	Now               func() time.Time
+	// OnTurnCompleteWithPayload replaces OnTurnComplete when a terminal frame
+	// needs to reflect settlement. The payload is scoped to this call and is
+	// nil when finalizing a previously forwarded bare error.
+	OnTurnCompleteWithPayload func(turn RelayTurnResult, payload []byte) []byte
 }
 
 type RelayTraceEvent struct {
@@ -120,6 +124,7 @@ type relayState struct {
 	activeTurn              *relayTurnTiming
 	pendingBareError        *observedUpstreamEvent
 	isFirstTokenEvent       func(eventType string, message []byte) bool
+	completeTurn            func(turn RelayTurnResult, payload []byte) []byte
 }
 
 type relayExitSignal struct {
@@ -130,6 +135,7 @@ type relayExitSignal struct {
 }
 
 type observedUpstreamEvent struct {
+	payload             []byte
 	terminal            bool
 	eventType           string
 	responseID          string
@@ -185,7 +191,11 @@ func Relay(
 		firstMessageType = coderws.MessageText
 	}
 	startAt := nowFn()
-	state := &relayState{requestModel: result.RequestModel, isFirstTokenEvent: options.IsFirstTokenEvent}
+	state := &relayState{
+		requestModel:      result.RequestModel,
+		isFirstTokenEvent: options.IsFirstTokenEvent,
+		completeTurn:      options.OnTurnCompleteWithPayload,
+	}
 	if isClientResponseCreateFrame(firstMessageType, firstClientMessage) {
 		firstTurnStartedAt := options.FirstTurnStartedAt
 		if firstTurnStartedAt.IsZero() {
@@ -615,7 +625,11 @@ func runUpstreamToClient(
 				openAIWSRelayDiscardActiveTurnTiming(state)
 			}
 		}
-		emitTurnComplete(onTurnComplete, state, observedEvent)
+		if observedEvent.terminal {
+			// Attach only after observation, so pending bare errors never retain frames.
+			observedEvent.payload = payload
+			payload = emitTurnComplete(onTurnComplete, state, observedEvent)
+		}
 		if dropDownstreamWrites != nil && dropDownstreamWrites.Load() {
 			if droppedFrames != nil {
 				droppedFrames.Add(1)
@@ -884,19 +898,19 @@ func emitTurnComplete(
 	onTurnComplete func(turn RelayTurnResult),
 	state *relayState,
 	observed observedUpstreamEvent,
-) {
-	if onTurnComplete == nil || !observed.terminal {
-		return
+) []byte {
+	if !observed.terminal || (onTurnComplete == nil && (state == nil || state.completeTurn == nil)) {
+		return observed.payload
 	}
 	responseID := strings.TrimSpace(observed.responseID)
 	if responseID == "" && strings.TrimSpace(observed.eventType) != "error" {
-		return
+		return observed.payload
 	}
 	requestModel := ""
 	if state != nil {
 		requestModel = state.currentRequestModel()
 	}
-	onTurnComplete(RelayTurnResult{
+	turn := RelayTurnResult{
 		RequestModel:          requestModel,
 		ResponseModel:         observed.responseModel,
 		ResponseModelConflict: observed.responseConflict,
@@ -907,7 +921,12 @@ func emitTurnComplete(
 		StartedAt:             observed.startedAt,
 		Duration:              observed.duration,
 		FirstTokenMs:          openAIWSRelayCloneIntPtr(observed.firstToken),
-	})
+	}
+	if state != nil && state.completeTurn != nil {
+		return state.completeTurn(turn, observed.payload)
+	}
+	onTurnComplete(turn)
+	return observed.payload
 }
 
 func firstRelayResponseModel(message []byte) string {
