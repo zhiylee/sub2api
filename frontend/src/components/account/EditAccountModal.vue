@@ -2303,6 +2303,15 @@
         >
           {{ t('admin.accounts.openai.responsesModeTextDisabledHint') }}
         </div>
+        <OpenAIPromptCacheSettings
+          v-if="!isSparkShadow && openAITextGenerationCapabilityEnabled && openAIResponsesMode !== 'force_chat_completions'"
+          :key="account.id"
+          v-model="openAIPromptCacheModels"
+          :account="account"
+          :candidates="[...allowedModels, ...modelMappings.map(m => m.to.trim())]"
+          :settings-changed="openAIAlphaSearchSettingsChanged || openAIResponsesMode !== normalizeOpenAIResponsesMode(account.extra?.openai_responses_mode)"
+          @saved="emit('cache-updated', $event)"
+        />
         <div>
           <label class="input-label mb-2 block">{{ t('admin.accounts.openai.endpointCapabilities') }}</label>
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -3633,6 +3642,8 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import OpenAIAlphaSearchSettings from './OpenAIAlphaSearchSettings.vue'
+import OpenAIPromptCacheSettings from './OpenAIPromptCacheSettings.vue'
+import { promptCacheModels, applyPromptCacheModels } from './openAIPromptCache'
 import { applyOpenAIAlphaSearchSetting, isOpenAIAlphaSearchEnabled } from './openAIAlphaSearch'
 import { applyOpenAIEndpointCapabilities, readOpenAIEndpointCapabilities } from './openAIEndpointCapabilities'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
@@ -3754,6 +3765,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<{
   close: []
   updated: [account: Account]
+  'cache-updated': [account: Account]
 }>()
 
 const { t } = useI18n()
@@ -4407,6 +4419,7 @@ const editPlanType = ref<string>('')
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 const openAIAlphaSearchEnabled = ref(true)
+const openAIPromptCacheModels = ref<string[]>([])
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
@@ -4959,6 +4972,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
   openAIAlphaSearchEnabled.value = isOpenAIAlphaSearchEnabled(newAccount.extra)
+  openAIPromptCacheModels.value = promptCacheModels(newAccount.extra)
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openAICompactModelMappings.value = []
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
@@ -6597,6 +6611,7 @@ const handleSubmit = async () => {
         newExtra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
       } else if (props.account.type === 'apikey') {
         newExtra.openai_apikey_responses_websockets_v2_mode = openaiAPIKeyResponsesWebSocketV2Mode.value
+        applyPromptCacheModels(newExtra, openAIPromptCacheModels.value)
         newExtra.openai_apikey_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiAPIKeyResponsesWebSocketV2Mode.value)
       }
       delete newExtra.responses_websockets_v2_enabled

@@ -2051,6 +2051,100 @@ func TestApplyCodexOAuthTransform_GPT62And63RewritesSystemToDeveloperInPlace(t *
 	})
 }
 
+func TestApplyCodexOAuthTransform_CacheableDefaultProtectsCompaction(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for _, tc := range []struct{ name, instructions, wantInstructions string }{
+		{"default", "", defaultCodexSynthInstructions(model)},
+		{"explicit", "Client compaction instructions.", "Client compaction instructions."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := []any{
+				map[string]any{"type": "message", "role": "user", "content": "Earlier turn."},
+				map[string]any{"type": "compaction_trigger"},
+			}
+			reqBody := map[string]any{"model": model, "input": input}
+			if tc.instructions != "" {
+				reqBody["instructions"] = tc.instructions
+			}
+
+			result := applyCodexOAuthTransform(reqBody, false, false)
+
+			require.NoError(t, result.Error)
+			require.Equal(t, tc.wantInstructions, reqBody["instructions"])
+			require.Equal(t, input, reqBody["input"])
+			require.Equal(t, true, reqBody["stream"])
+			require.Equal(t, false, reqBody["store"])
+		})
+	}
+}
+
+func TestApplyCodexOAuthTransform_CacheableDefaultSkipsContinuations(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+		value       any
+	}{
+		{"previous response", "previous_response_id", "resp_first"},
+		{"empty previous response", "previous_response_id", ""},
+		{"conversation", "conversation", map[string]any{"id": "conv_first"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := []any{map[string]any{"type": "message", "role": "user", "content": "Continue."}}
+			reqBody := map[string]any{"model": "gpt-6.2-sol", "input": input, tc.field: tc.value}
+
+			result := applyCodexOAuthTransform(reqBody, false, false)
+
+			require.NoError(t, result.Error)
+			require.Equal(t, "", reqBody["instructions"])
+			require.Equal(t, input, reqBody["input"])
+			require.Equal(t, tc.value, reqBody[tc.field])
+		})
+	}
+}
+
+func TestApplyCodexOAuthTransform_CacheableDefaultKeepsLeadingItemsOnRepeat(t *testing.T) {
+	const model = "gpt-6.2-astra"
+	for _, role := range []string{"user", "system", "developer"} {
+		t.Run(role, func(t *testing.T) {
+			additionalTools := map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{
+				map[string]any{"type": "function", "name": "lookup", "parameters": map[string]any{"type": "object"}},
+			}}
+			configuration := map[string]any{"type": responsesConfigurationUpdate, "reasoning": map[string]any{"effort": "high"}}
+			first := map[string]any{"type": "message", "role": role, "content": "Original message."}
+			reqBody := map[string]any{
+				"model": model, "input": []any{additionalTools, configuration, first},
+				"previous_response_id": nil, "conversation": nil,
+			}
+
+			result := applyCodexOAuthTransform(reqBody, false, false)
+
+			require.NoError(t, result.Error)
+			require.Equal(t, "", reqBody["instructions"])
+			input, ok := reqBody["input"].([]any)
+			require.True(t, ok)
+			require.GreaterOrEqual(t, len(input), 3)
+			require.Equal(t, []any{additionalTools, configuration}, input[:2])
+			developer, ok := input[2].(map[string]any)
+			require.True(t, ok)
+			if role == "user" {
+				require.Len(t, input, 4)
+				require.Equal(t, defaultCodexSynthInstructions(model), extractTextFromContent(developer["content"]))
+				require.Equal(t, first, input[3])
+			} else {
+				require.Len(t, input, 3)
+				require.Equal(t, "Original message.", extractTextFromContent(developer["content"]))
+			}
+			require.Equal(t, "developer", developer["role"])
+			firstTransform, err := json.Marshal(reqBody)
+			require.NoError(t, err)
+			result = applyCodexOAuthTransform(reqBody, false, false)
+			require.NoError(t, result.Error)
+			secondTransform, err := json.Marshal(reqBody)
+			require.NoError(t, err)
+			require.Equal(t, firstTransform, secondTransform)
+		})
+	}
+}
+
 func TestIsInstructionsEmpty(t *testing.T) {
 	tests := []struct {
 		name     string

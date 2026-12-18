@@ -67,6 +67,9 @@ func rememberOpenAIResponsesClientInstructions(c *gin.Context, body []byte) {
 	}
 	c.Set(openAIResponsesClientInstructionsKey, openAIResponsesClientInstructions{raw: raw})
 	c.Set(openAIResponsesInstructionsEchoRestoreKey, "")
+	if _, ok := c.Get(openAIPromptCacheInputKey); ok {
+		c.Set(openAIPromptCacheInputKey, nil)
+	}
 }
 
 // syncOpenAIResponsesInstructionsEcho 比较即将发往上游的 instructions 与客户端
@@ -156,19 +159,22 @@ func restoreOpenAIResponsesInstructionsAtPath(data []byte, path, restore string)
 // restoreOpenAIResponsesInstructionsEchoInEvent 还原单个 SSE 事件里
 // response.instructions 的回显。
 func restoreOpenAIResponsesInstructionsEchoInEvent(c *gin.Context, data []byte) []byte {
+	data = restoreHTTPPromptCacheInput(c, data, "response.input")
 	return restoreOpenAIResponsesInstructionsAtPath(data, "response.instructions", openAIResponsesInstructionsEchoRestoreValue(c))
 }
 
 // restoreOpenAIResponsesInstructionsEchoInResponse 还原非流式 response 对象里
 // instructions 的回显。
 func restoreOpenAIResponsesInstructionsEchoInResponse(c *gin.Context, body []byte) []byte {
+	body = restoreHTTPPromptCacheInput(c, body, "input")
 	return restoreOpenAIResponsesInstructionsAtPath(body, "instructions", openAIResponsesInstructionsEchoRestoreValue(c))
 }
 
 // restoreOpenAIResponsesInstructionsEchoInSSEBody 逐个 data 行还原整段 SSE 文本里的回显。
 func restoreOpenAIResponsesInstructionsEchoInSSEBody(c *gin.Context, body string) string {
 	restore := openAIResponsesInstructionsEchoRestoreValue(c)
-	if restore == "" || !strings.Contains(body, `"instructions"`) {
+	if (restore == "" || !strings.Contains(body, `"instructions"`)) &&
+		(len(originalPromptCacheBody(c)) == 0 || !strings.Contains(body, `"input"`)) {
 		return body
 	}
 	lines := strings.Split(body, "\n")
@@ -178,7 +184,7 @@ func restoreOpenAIResponsesInstructionsEchoInSSEBody(c *gin.Context, body string
 		if !ok {
 			continue
 		}
-		restored := restoreOpenAIResponsesInstructionsAtPath([]byte(data), "response.instructions", restore)
+		restored := restoreOpenAIResponsesInstructionsEchoInEvent(c, []byte(data))
 		if string(restored) == data {
 			continue
 		}

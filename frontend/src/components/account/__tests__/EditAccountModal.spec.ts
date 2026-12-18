@@ -432,7 +432,9 @@ describe('EditAccountModal', () => {
     checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
     const wrapper = mountModal(account)
 
-    expect(wrapper.findComponent(ModelWhitelistSelectorStub).exists()).toBe(false)
+    expect(wrapper.findAllComponents(ModelWhitelistSelectorStub).filter(
+      selector => !selector.element.closest('[data-testid="prompt-cache-settings"]')
+    )).toHaveLength(0)
     await wrapper.get('[data-testid="edit-openai-passthrough-model-filter"]').setValue(true)
     await wrapper.get('[data-testid="rewrite-to-snapshot"]').trigger('click')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
@@ -440,8 +442,42 @@ describe('EditAccountModal', () => {
     const payload = updateAccountMock.mock.calls[0]?.[1]
     expect(payload.extra.openai_passthrough).toBe(true)
     expect(payload.extra.openai_passthrough_model_filter).toBe(true)
+    expect(payload.extra.openai_prompt_cache_models).toBeUndefined()
     expect(payload.credentials.model_mapping).toEqual({ 'gpt-5.2-2025-12-11': 'gpt-5.2-2025-12-11' })
     expect(payload.group_ids).toEqual([17])
+    wrapper.unmount()
+  })
+
+  it('updates only the cache list when saving from diagnostics inside the edit form', async () => {
+    const account = buildAccount()
+    account.type = 'apikey'
+    const wrapper = mountModal(account)
+    const changed = { ...account, extra: { openai_prompt_cache_models: ['gpt-6.3-astra'] } }
+    wrapper.getComponent({ name: 'AccountTestModal' }).vm.$emit('cache-updated', changed)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="prompt-cache-settings"]').text()).toContain('gpt-6.3-astra')
+    expect(wrapper.emitted('updated')).toBeUndefined()
+    expect(wrapper.emitted('cache-updated')?.[0]).toEqual([changed])
+    wrapper.unmount()
+  })
+
+  it('saves the selected cache models without changing the model whitelist', async () => {
+    const account = buildAccount()
+    account.type = 'apikey'
+    account.extra = { openai_prompt_cache_models: ['gpt-6.3-astra'], other: true }
+    account.credentials.model_mapping = { 'gpt-5.4': 'gpt-5.4' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const settings = wrapper.get('[data-testid="prompt-cache-settings"]')
+    expect(settings.text()).toContain('gpt-6.3-astra')
+    await settings.get('[data-testid="rewrite-to-snapshot"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0][1]).toMatchObject({
+      extra: { openai_prompt_cache_models: ['gpt-5.2-2025-12-11'], other: true },
+      credentials: { model_mapping: account.credentials.model_mapping }
+    })
     wrapper.unmount()
   })
 

@@ -2,7 +2,7 @@
   <BaseDialog
     :show="show"
     :title="t('admin.accounts.testAccountConnection')"
-    width="normal"
+    :width="testMode === 'prompt_cache' ? 'wide' : 'normal'"
     @close="handleClose"
   >
     <div class="space-y-4">
@@ -63,7 +63,7 @@
         <Select
           v-model="selectedModelId"
           :options="modelOptionsForMode"
-          :disabled="loadingModels || status === 'connecting'"
+          :disabled="loadingModels || status === 'connecting' || cacheBusy"
           value-key="id"
           label-key="display_name"
           :placeholder="loadingModels ? t('common.loading') + '...' : t('admin.accounts.selectTestModel')"
@@ -77,10 +77,22 @@
         <Select
           v-model="testMode"
           :options="openAITestModeOptions"
-          :disabled="status === 'connecting'"
+          :disabled="status === 'connecting' || cacheBusy"
         />
       </div>
 
+      <template v-if="testMode === 'prompt_cache'">
+        <PromptCacheTest
+          v-if="show && account && selectedModelId"
+          :key="account.id + ':' + selectedModelId"
+          :account="account"
+          :model="selectedModelId"
+          @busy="cacheBusy = $event"
+          @updated="emit('cache-updated', $event)"
+        />
+        <p v-else-if="!loadingModels" class="input-hint">{{ t('admin.accounts.selectTestModel') }}</p>
+      </template>
+      <template v-else>
       <div v-if="supportsPromptInput" class="space-y-1.5">
         <TextArea
           v-model="testPrompt"
@@ -316,6 +328,7 @@
           {{ testModeSummary }}
         </span>
       </div>
+      </template>
     </div>
 
     <template #footer>
@@ -327,6 +340,7 @@
           {{ t('common.close') }}
         </button>
         <button
+          v-if="testMode !== 'prompt_cache'"
           @click="startTest"
           :disabled="!canStartTest"
           :class="[
@@ -376,6 +390,8 @@ import { buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
 import { adminAPI } from '@/api/admin'
 import type { Account, ClaudeModel } from '@/types'
+import { supportsPromptCacheTest } from '@/components/account/openAIPromptCache'
+import PromptCacheTest from './PromptCacheTest.vue'
 
 const { t } = useI18n()
 const { copyToClipboard } = useClipboard()
@@ -393,10 +409,12 @@ interface PreviewMedia {
 const props = defineProps<{
   show: boolean
   account: Account | null
+  initialCacheTest?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'cache-updated', account: Account): void
 }>()
 
 const terminalRef = ref<HTMLElement | null>(null)
@@ -413,7 +431,8 @@ const generatedImages = ref<PreviewMedia[]>([])
 const generatedAudios = ref<PreviewMedia[]>([])
 const generatedVideos = ref<PreviewMedia[]>([])
 const previewImageUrl = ref('')
-const testMode = ref<'default' | 'compact'>('default')
+const testMode = ref<'default' | 'compact' | 'prompt_cache'>('default')
+const cacheBusy = ref(false)
 const grokTestMode = ref<'text' | 'image' | 'video' | 'search' | 'tts' | 'stt' | 'realtime'>('text')
 const uploadImageDataURL = ref('')
 const uploadImagePreview = ref('')
@@ -426,7 +445,8 @@ const isOpenAIAccount = computed(() => props.account?.platform === 'openai')
 const isGrokAccount = computed(() => props.account?.platform === 'grok')
 const openAITestModeOptions = computed(() => [
   { value: 'default', label: t('admin.accounts.openai.testModeDefault') },
-  { value: 'compact', label: t('admin.accounts.openai.testModeCompact') }
+  { value: 'compact', label: t('admin.accounts.openai.testModeCompact') },
+  ...(supportsPromptCacheTest(props.account) ? [{ value: 'prompt_cache', label: t('admin.promptCache.title') }] : [])
 ])
 const grokTestModeOptions = computed(() => [
   { value: 'text', label: t('admin.accounts.grok.testModeText') },
@@ -738,7 +758,7 @@ watch(
   async (newVal) => {
     if (newVal && props.account) {
       testPrompt.value = ''
-      testMode.value = 'default'
+      testMode.value = props.initialCacheTest && supportsPromptCacheTest(props.account) ? 'prompt_cache' : 'default'
       grokTestMode.value = 'text'
       resetState()
       await loadAvailableModels()

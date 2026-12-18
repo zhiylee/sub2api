@@ -557,6 +557,9 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 	forwardInputModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	clientModel := resolveOpenAIVideoClientModel(ctx, forwardInputModel)
 	billingModel, upstreamModel := resolveOpenAIForwardMappedModels(account, forwardInputModel, false)
+	if usesCacheableCodexDeveloperPrefix(upstreamModel) {
+		c.Set(openAIPromptCacheInputKey, body)
+	}
 	if isCodexSparkModel(upstreamModel) {
 		msg := fmt.Sprintf("model %s does not support video_read", upstreamModel)
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)

@@ -631,6 +631,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		var bridgeReplayInput []json.RawMessage
 		bridgeReplayInputExists := false
 		bridgeLastResponseID := ""
+		// 每次切换账号都会新建 bridge。仅记录已成功补齐模板的出站模型，
+		// 不把 developer 写回客户端历史或下次切号的重试载荷。
+		bridgeTemplateModel := ""
+		bridgeParentMissing := false
 		var bridgeAccountFailoverInput []json.RawMessage
 		bridgeAccountFailoverInputExists := false
 		for turn := 1; ; turn++ {
@@ -706,6 +710,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			toolOutputCoverage := AnalyzeToolCallOutputContextCoverageBytes(currentBridgePayload.payloadRaw)
 			needsBridgeReplay := currentBridgePayload.previousResponseID != "" ||
 				(toolOutputCoverage.HasFunctionCallOutput && !toolOutputCoverage.ContextCoversAllCallIDs)
+			if !needsBridgeReplay || turn == 1 || contextWindowBoundary.Changed {
+				bridgeParentMissing = contextWindowBoundary.PreviousResponseIDRemoved || needsBridgeReplay
+			}
 			if needsBridgeReplay && historyLost {
 				return NewResponsesWSBridgeHistoryCloseError()
 			}
@@ -818,6 +825,17 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				reserve:  history.reserve,
 				disabled: !cacheTurn,
 			}
+			cacheReplay := promptCacheStandalone
+			if needsBridgeReplay {
+				cacheReplay = promptCacheNoFill
+				if bridgeTemplateModel != "" && bridgeReplayInputExists && turnReplayInputExists &&
+					bridgeTemplateModel == openAIWSPayloadStringFromRaw(bridgePayloadRaw, "model") {
+					cacheReplay = promptCacheConfirmed
+				}
+			}
+			bridgePayloadRaw, writeBridgeMessage, cacheRule := prepareOpenAIWSBridgePromptCache(
+				c, account, bridgePayloadRaw, currentBridgePayload.rawForHash, bridgeParentMissing, cacheReplay, writeClientMessage,
+			)
 			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
 				ctx,
 				c,
@@ -832,7 +850,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				grokCacheIdentity,
 				turn,
 				collector,
-				writeClientMessage,
+				writeBridgeMessage,
 			)
 			if bridgeErr != nil && isOpenAIWSSessionPreempted(ctx) {
 				return errOpenAIWSSessionPreempted
@@ -909,8 +927,12 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 			responseID := strings.TrimSpace(result.RequestID)
 			bridgeLastResponseID = ""
+			bridgeTemplateModel = ""
 			if result.UpstreamTerminalEvent == "response.completed" || result.UpstreamTerminalEvent == "response.done" {
 				bridgeLastResponseID = responseID
+				if responseID != "" && !historyLost && cacheRule == "fill_template" {
+					bridgeTemplateModel = result.UpstreamModel
+				}
 			}
 			if responseID != "" && stateStore != nil {
 				ttl := s.openAIWSResponseStickyTTL()
@@ -1126,6 +1148,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
+	var promptCache openAIWSPromptCache
+	currentClientPayload := firstPayload.rawForHash
+	cacheParentMissing := false
 	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, allowPrevResponseRecovery bool) (*OpenAIForwardResult, error) {
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
@@ -1145,6 +1170,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if converted {
 				upstreamPayload = listPayload
 			}
+		}
+		if !cacheParentMissing && account.Extra[openAIPromptCacheModelsKey] != nil {
+			upstreamPayload = promptCache.prepare(c, account, openAIWSPayloadStringFromRaw(upstreamPayload, "model"), upstreamPayload, currentClientPayload)
 		}
 		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(upstreamPayload), s.openAIWSWriteTimeout()); err != nil {
 			return nil, wrapOpenAIWSIngressTurnError(
@@ -1368,7 +1396,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				// markOpenAIWSClientVisibleFailure 与 handleOpenAIWSTerminalTransientFailure
 				// 仍要按未改写的原始 payload 判定账号状态，这正是
 				// sanitizeOpenAICapacityShedErrorCodeForClient 注释里写明的前提。
-				clientMessage := upstreamMessage
+				clientMessage := promptCache.restore(upstreamMessage)
 				if eventType == "error" || eventType == "response.failed" {
 					if rewritten, changed := sanitizeOpenAICapacityShedErrorCodeForClient(clientMessage); changed {
 						clientMessage = rewritten
@@ -1476,7 +1504,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 
 	currentPayload := firstPayload.payloadRaw
 	// Admission hooks must see client model candidates before upstream mapping.
-	currentClientPayload := firstPayload.rawForHash
 	currentOriginalModel := firstPayload.originalModel
 	currentImageBillingModel := firstPayload.imageBillingModel
 	currentImageSizeTier := firstPayload.imageSizeTier
@@ -1695,6 +1722,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 		if contextWindowBoundary.Changed {
 			if contextWindowBoundary.PreviousResponseIDRemoved {
+				cacheParentMissing = true
+				promptCache.turn.Store(nil)
 				responsesLite := isOpenAIResponsesLiteWebSocketPayload(boundaryPayload)
 				if compatBody, compatChanged, compatErr := normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(s.cfg, boundaryPayload, account, responsesLite); compatErr != nil {
 					return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", compatErr)
@@ -2236,6 +2265,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 		currentPayload = nextPayload.payloadRaw
 		currentClientPayload = nextPayload.rawForHash
+		cacheParentMissing = false
 		currentOriginalModel = nextPayload.originalModel
 		currentImageBillingModel = nextPayload.imageBillingModel
 		currentImageSizeTier = nextPayload.imageSizeTier

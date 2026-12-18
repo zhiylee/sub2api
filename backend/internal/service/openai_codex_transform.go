@@ -91,6 +91,7 @@ var codexVersionModelPrefixes = []struct {
 }
 
 type codexTransformResult struct {
+	RewroteSystem   bool
 	Modified        bool
 	NormalizedModel string
 	PromptCacheKey  string
@@ -313,6 +314,7 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 	useCacheableDeveloperPrefix := usesCacheableCodexDeveloperPrefix(normalizedModel)
 	if useCacheableDeveloperPrefix {
 		if rewriteSystemMessagesToDeveloper(reqBody) {
+			result.RewroteSystem = true
 			result.Modified = true
 		}
 	} else if extractSystemMessagesFromInput(reqBody, opts.OmitPromotedSystemMessagesFromInput) {
@@ -1473,15 +1475,23 @@ func extractPromptLikeInstructionsFromInput(reqBody map[string]any) string {
 }
 
 // applyCacheableCodexDefault handles missing instructions on full Responses
-// requests. Keep the OAuth compatibility field empty. A continuation already
-// has its prefix upstream.
+// requests. Native compaction keeps the default in top-level instructions.
+// A continuation already has its prefix upstream.
 func applyCacheableCodexDefault(body map[string]any, model string) bool {
+	items, _ := body["input"].([]any)
+	for _, rawItem := range items {
+		if item, ok := rawItem.(map[string]any); ok && item["type"] == "compaction_trigger" {
+			body["instructions"] = defaultCodexSynthInstructions(model)
+			return true
+		}
+	}
+
 	modified := false
 	if existing, ok := body["instructions"].(string); !ok || existing != "" {
 		body["instructions"] = ""
 		modified = true
 	}
-	if strings.TrimSpace(firstNonEmptyString(body["previous_response_id"])) != "" {
+	if body["previous_response_id"] != nil || body["conversation"] != nil {
 		return modified
 	}
 	var input []any
