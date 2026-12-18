@@ -13,7 +13,7 @@
 ## 当前基线
 
 - 官方正式版为 `v0.2.30`，提交为 `bbdd6de93857a7c3c1a678488f9a963ba4406896`。[官方 Release](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.30)
-- 集成分支为 `release/0.2.30`，同步阶段的 VERSION 沿用官方 `0.2.30`。
+- 集成分支为 `release/0.2.30`，二开版本为 `0.2.30-zy.1`，发布 tag 为 `v0.2.30-zy.1`。
 - 二开来源为 `origin/release/0.2.29` 的 `274893966`（`v0.2.29-zy.5`）。
 
 ## 提交组织
@@ -115,4 +115,4 @@ golangci-lint run --timeout=30m ./...
 根据 lint 报错修复并重跑，检查通过后提交。推送分支后由 CI 执行单测、集成测试、前后端构建和脚本检查。
 只有 VERSION 为与分支匹配的 `X.Y.Z-zy.N` 时，分支 CI 才上传前端文件和构建候选安装包。
 
-本次升级信息见上方「当前基线」和「补丁清单」。
+本次升级信息见 [v0.2.30-zy.1 发布说明](deploy/releases/v0.2.30-zy.1.md)。
