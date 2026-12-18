@@ -1467,6 +1467,31 @@ export async function updateStreamTimeoutSettings(
   return data;
 }
 
+export interface OpenAIFirstOutputTimeoutOverrides {
+  timeout_seconds: number | null;
+  high_effort_timeout_seconds: number | null;
+  retry_same_account_once: boolean;
+}
+
+export interface OpenAIFirstOutputTimeoutSettings extends OpenAIFirstOutputTimeoutOverrides {
+  inherited_timeout_seconds: number;
+  inherited_high_effort_timeout_seconds: number;
+}
+
+const openAIFirstOutputTimeoutPath = "/admin/settings/openai-first-output-timeout";
+
+export async function getOpenAIFirstOutputTimeoutSettings(): Promise<OpenAIFirstOutputTimeoutSettings> {
+  const { data } = await apiClient.get<OpenAIFirstOutputTimeoutSettings>(openAIFirstOutputTimeoutPath);
+  return data;
+}
+
+export async function updateOpenAIFirstOutputTimeoutSettings(
+  settings: OpenAIFirstOutputTimeoutOverrides,
+): Promise<OpenAIFirstOutputTimeoutSettings> {
+  const { data } = await apiClient.put<OpenAIFirstOutputTimeoutSettings>(openAIFirstOutputTimeoutPath, settings);
+  return data;
+}
+
 // ==================== Rectifier Settings ====================
 
 /**
@@ -1661,6 +1686,8 @@ export const settingsAPI = {
   updatePanelRateLimitSettings,
   getStreamTimeoutSettings,
   updateStreamTimeoutSettings,
+  getOpenAIFirstOutputTimeoutSettings,
+  updateOpenAIFirstOutputTimeoutSettings,
   getRectifierSettings,
   updateRectifierSettings,
   getBetaPolicySettings,

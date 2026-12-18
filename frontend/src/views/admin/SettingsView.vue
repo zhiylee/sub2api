@@ -5340,6 +5340,8 @@
                 </p>
               </div>
 
+              <OpenAIFirstOutputTimeoutSettings />
+
               <!-- Fingerprint Unification -->
               <div class="flex items-center justify-between">
                 <div>
@@ -9005,6 +9007,7 @@ import {
   type RechargeBonusTierDraft,
 } from "@/utils/rechargeBonus";
 import RegistrationEmailBlacklistEditor from "@/components/admin/settings/RegistrationEmailBlacklistEditor.vue";
+import OpenAIFirstOutputTimeoutSettings from "@/components/admin/settings/OpenAIFirstOutputTimeoutSettings.vue";
 import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
 import { useClipboard } from "@/composables/useClipboard";
 import {
