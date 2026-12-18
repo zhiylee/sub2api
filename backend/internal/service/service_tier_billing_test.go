@@ -40,19 +40,15 @@ func TestResolveBillingServiceTier(t *testing.T) {
 }
 
 func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
-	t.Run("codex exception only covers OpenAI default", func(t *testing.T) {
-		require.True(t, codexOAuthResponseTierIsNonAuthoritative("default"))
-		require.False(t, codexOAuthResponseTierIsNonAuthoritative("standard"))
-		require.False(t, codexOAuthResponseTierIsNonAuthoritative("flex"))
-	})
-
-	t.Run("openai downgrade rewrites tier", func(t *testing.T) {
-		requested := "priority"
+	t.Run("openai default response keeps outbound fast alias", func(t *testing.T) {
+		requested := "fast"
 		result := &OpenAIForwardResult{ServiceTier: &requested, UpstreamResponseServiceTier: "default"}
 		resolution := ApplyOpenAIServiceTierBillingResolution(&Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, result)
-		require.True(t, resolution.Downgraded)
-		require.NotNil(t, result.ServiceTier)
-		require.Equal(t, "default", *result.ServiceTier)
+		require.False(t, resolution.Downgraded)
+		require.Equal(t, "fast", resolution.Billing)
+		require.Equal(t, "default", resolution.Observed)
+		require.Same(t, &requested, result.ServiceTier)
+		require.Equal(t, "default", result.UpstreamResponseServiceTier)
 	})
 
 	t.Run("openai honoured tier keeps pointer", func(t *testing.T) {
@@ -68,8 +64,8 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 		require.Nil(t, result.ServiceTier)
 	})
 
-	for _, accountType := range []string{AccountTypeOAuth, AccountTypeSetupToken} {
-		t.Run("codex "+accountType+" keeps outbound priority despite default echo", func(t *testing.T) {
+	for _, accountType := range []string{AccountTypeAPIKey, AccountTypeOAuth, AccountTypeSetupToken} {
+		t.Run("openai "+accountType+" keeps outbound priority despite default echo", func(t *testing.T) {
 			requested := "priority"
 			result := &OpenAIForwardResult{ServiceTier: &requested, UpstreamResponseServiceTier: "default"}
 			resolution := ApplyOpenAIServiceTierBillingResolution(
@@ -83,19 +79,20 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 			require.Same(t, &requested, result.ServiceTier)
 		})
 
-		t.Run("codex "+accountType+" still accepts an explicit flex downgrade", func(t *testing.T) {
+		t.Run("openai "+accountType+" keeps outbound priority despite flex response", func(t *testing.T) {
 			requested := "priority"
 			result := &OpenAIForwardResult{ServiceTier: &requested, UpstreamResponseServiceTier: "flex"}
 			resolution := ApplyOpenAIServiceTierBillingResolution(
 				&Account{Platform: PlatformOpenAI, Type: accountType},
 				result,
 			)
-			require.True(t, resolution.Downgraded)
-			require.Equal(t, "flex", resolution.Billing)
-			require.Equal(t, "flex", *result.ServiceTier)
+			require.False(t, resolution.Downgraded)
+			require.Equal(t, "priority", resolution.Billing)
+			require.Equal(t, "flex", resolution.Observed)
+			require.Same(t, &requested, result.ServiceTier)
 		})
 
-		t.Run("codex "+accountType+" response never promotes an untiered request", func(t *testing.T) {
+		t.Run("openai "+accountType+" response never promotes an untiered request", func(t *testing.T) {
 			result := &OpenAIForwardResult{UpstreamResponseServiceTier: "priority"}
 			resolution := ApplyOpenAIServiceTierBillingResolution(
 				&Account{Platform: PlatformOpenAI, Type: accountType},
@@ -119,7 +116,7 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 		require.Equal(t, "default", *result.ServiceTier)
 	})
 
-	t.Run("relay switched to official endpoint honors default", func(t *testing.T) {
+	t.Run("relay switched to official endpoint keeps outbound tier", func(t *testing.T) {
 		account := &Account{
 			Platform:    PlatformOpenAI,
 			Type:        AccountTypeAPIKey,
@@ -130,8 +127,8 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 		for _, baseURL := range []string{"", "https://api.openai.com", "https://API.OPENAI.COM.:443/v1", "not a url", "ftp://relay.example"} {
 			account.Credentials["base_url"] = baseURL
 			resolution := ResolveOpenAIServiceTierBilling(account, "priority", "default")
-			require.True(t, resolution.Downgraded, baseURL)
-			require.Equal(t, "default", resolution.Billing, baseURL)
+			require.False(t, resolution.Downgraded, baseURL)
+			require.Equal(t, "priority", resolution.Billing, baseURL)
 		}
 	})
 
@@ -165,17 +162,16 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 		}
 	})
 
-	t.Run("openai apikey opt-in still accepts explicit cheaper downgrades", func(t *testing.T) {
+	t.Run("openai apikey opt-in records cheaper tiers for diagnostics", func(t *testing.T) {
 		cases := []struct {
 			name      string
 			requested string
 			observed  string
-			want      string
 		}{
-			{name: "priority to flex", requested: "priority", observed: "flex", want: "flex"},
-			{name: "ultrafast to priority", requested: "ultrafast", observed: "priority", want: "priority"},
-			{name: "ultrafast to flex", requested: "ultrafast", observed: "flex", want: "flex"},
-			{name: "priority to standard", requested: "priority", observed: "standard", want: "standard"},
+			{name: "priority to flex", requested: "priority", observed: "flex"},
+			{name: "ultrafast to priority", requested: "ultrafast", observed: "priority"},
+			{name: "ultrafast to flex", requested: "ultrafast", observed: "flex"},
+			{name: "priority to standard", requested: "priority", observed: "standard"},
 		}
 		account := &Account{
 			Platform:    PlatformOpenAI,
@@ -188,9 +184,10 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 				requested := tc.requested
 				result := &OpenAIForwardResult{ServiceTier: &requested, UpstreamResponseServiceTier: tc.observed}
 				resolution := ApplyOpenAIServiceTierBillingResolution(account, result)
-				require.True(t, resolution.Downgraded)
-				require.Equal(t, tc.want, resolution.Billing)
-				require.Equal(t, tc.want, *result.ServiceTier)
+				require.False(t, resolution.Downgraded)
+				require.Equal(t, tc.observed, resolution.Observed)
+				require.Equal(t, tc.requested, resolution.Billing)
+				require.Same(t, &requested, result.ServiceTier)
 			})
 		}
 	})
@@ -216,7 +213,7 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 		require.Same(t, &flex, flexResult.ServiceTier)
 	})
 
-	t.Run("openai apikey disabled or malformed opt-in still downgrades default echo", func(t *testing.T) {
+	t.Run("openai apikey disabled or malformed opt-in keeps outbound tier", func(t *testing.T) {
 		for _, extra := range []map[string]any{
 			nil,
 			{},
@@ -229,9 +226,9 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 				&Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://relay.example/v1"}, Extra: extra},
 				result,
 			)
-			require.True(t, resolution.Downgraded)
-			require.Equal(t, "default", resolution.Billing)
-			require.Equal(t, "default", *result.ServiceTier)
+			require.False(t, resolution.Downgraded)
+			require.Equal(t, "ultrafast", resolution.Billing)
+			require.Same(t, &requested, result.ServiceTier)
 		}
 	})
 

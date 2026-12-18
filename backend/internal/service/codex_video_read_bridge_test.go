@@ -1417,7 +1417,7 @@ func TestCodexVideoReadBridgeRound2Regressions(t *testing.T) {
 
 		apiKey := &APIKey{ID: 10, GroupID: &gid, Group: &Group{ID: gid, Platform: PlatformOpenAI, RateMultiplier: 1.0}}
 		user := &User{ID: 20}
-		// APIKey credential trusts upstream observed tier downgrades (priority -> flex).
+		// Charge each outbound tier even when the response reports a lower tier.
 		account := &Account{ID: 30, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 
 		tierPriority := "priority"
@@ -1446,7 +1446,7 @@ func TestCodexVideoReadBridgeRound2Regressions(t *testing.T) {
 		flexStats := *usageRepo.lastLog.AccountStatsCost
 		require.Greater(t, prioCost, flexCost)
 
-		// Mixed 2-turn request: Turn 1 served at priority, Turn 2 downgraded to flex.
+		// Mixed 2-turn request: Turn 1 reports flex for priority, Turn 2 requests flex.
 		require.NoError(t, svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 			Result: &OpenAIForwardResult{
 				RequestID:                   "r_mixed_tiers",
@@ -1457,8 +1457,8 @@ func TestCodexVideoReadBridgeRound2Regressions(t *testing.T) {
 				UpstreamResponseServiceTier: "flex",
 				Usage:                       OpenAIUsage{InputTokens: 2000, OutputTokens: 1000},
 				TurnUsages: []OpenAIUsage{
-					{InputTokens: 1000, OutputTokens: 500, RequestedServiceTier: "priority", ObservedServiceTier: "priority"},
 					{InputTokens: 1000, OutputTokens: 500, RequestedServiceTier: "priority", ObservedServiceTier: "flex"},
+					{InputTokens: 1000, OutputTokens: 500, RequestedServiceTier: "flex", ObservedServiceTier: "flex"},
 				},
 			},
 			APIKey:  apiKey,
