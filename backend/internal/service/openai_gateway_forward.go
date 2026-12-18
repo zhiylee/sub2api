@@ -449,6 +449,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return nil, errors.New("image generation disabled for group")
 	}
 
+	var rules openAIHTTPRules
 	isCompactRequest := compactPath
 	requestedModel := reqModel
 	billingModel, upstreamModel := resolveOpenAIForwardMappedModels(account, requestedModel, isCompactRequest)
@@ -468,6 +469,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	}
 	reqModel = billingModel
 	if upstreamModel != requestedModel {
+		rules.Model = "account_mapping"
 		markPatchSet("model", upstreamModel)
 	}
 	if upstreamModel != billingModel {
@@ -478,6 +480,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 	}
 	if requestView.ReasoningEffort == "minimal" {
+		rules.Parameter = "minimal_to_none"
 		markPatchSet("reasoning.effort", "none")
 		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Normalized reasoning.effort: minimal -> none (account: %s)", account.Name)
 	}
@@ -827,6 +830,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		return nil, policyErr
 	} else if changed {
+		rules.Parameter = "reasoning_ceiling"
 		body = cappedBody
 		requestView = newOpenAIRequestView(body)
 		reqBody = nil
@@ -1183,7 +1187,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		// retry below can prove this attempt wrote nothing (keepalive comments are
 		// excluded, matching the first-output failover accounting).
 		attemptOutputSizeBefore := OpenAICompactKeepaliveAdjustedWrittenSize(c)
-		resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+		rules.Cache = cacheRule
+		resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account, rules)
 		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
 		if headerGuard != nil && headerGuard.stopHeaderWait() {
 			if resp != nil && resp.Body != nil {

@@ -164,6 +164,7 @@
         <!-- Tab: Gateway -->
         <div v-show="activeTab === 'gateway'" class="space-y-6">
           <AccountErrorPolicyDefaultsSettings :active="activeTab === 'gateway'" />
+          <RequestStructureLogSettings :active="activeTab === 'gateway'" />
           <!-- Overload Cooldown (529) Settings -->
           <div class="card">
             <div
@@ -9016,6 +9017,7 @@ import {
 import RegistrationEmailBlacklistEditor from "@/components/admin/settings/RegistrationEmailBlacklistEditor.vue";
 import ModelPlazaCalculatorSettings from "@/components/admin/settings/ModelPlazaCalculatorSettings.vue";
 import AccountErrorPolicyDefaultsSettings from "@/components/admin/settings/AccountErrorPolicyDefaultsSettings.vue";
+import RequestStructureLogSettings from "@/components/admin/settings/RequestStructureLogSettings.vue";
 import OpenAIFirstOutputTimeoutSettings from "@/components/admin/settings/OpenAIFirstOutputTimeoutSettings.vue";
 import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
 import { useClipboard } from "@/composables/useClipboard";
