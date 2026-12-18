@@ -18,6 +18,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	"github.com/Wei-Shaw/sub2api/internal/requestshape"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -1030,6 +1031,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 				_ = resp.Body.Close()
 				return finalizeStream()
 			}
+			requestshape.Timeout(resp)
 			if clientDisconnected {
 				return resultWithUsage(), fmt.Errorf("stream usage incomplete after timeout")
 			}
@@ -1074,6 +1076,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 				_ = resp.Body.Close()
 				return finalizeStream()
 			}
+			requestshape.Timeout(resp)
 			_ = resp.Body.Close()
 			for ev := range events {
 				markEventProcessed(ev)

@@ -65,12 +65,19 @@ func LooksLikeJSON(body []byte) bool {
 // 本身拒绝这种深度），其后的同层成员仍继续检查。扫描在首个顶层值结束时停止，
 // 与 gjson 读取的范围一致（其后的内容 encoding/json 会拒绝）。
 func ConflictingField(contentType string, body []byte) (string, bool) {
+	return ConflictingFieldObserved(contentType, body, nil)
+}
+
+// ConflictingFieldObserved shares the top-level boundaries from the existing
+// admission scan. The observer borrows the slices until it returns. It cannot
+// change the scanner's duplicate detection or decide whether to admit traffic.
+func ConflictingFieldObserved(contentType string, body []byte, observe func(string, []byte)) (string, bool) {
 	// 两种解读都要检查：JSON handler 不看请求头，按 JSON 读首个值；multipart
 	// handler 按 boundary 解析，并跳过首个 boundary 之前的前导内容（RFC 2046
 	// preamble），前导内容可以是任意 JSON。
 	looksJSON := LooksLikeJSON(TrimUTF8BOM(body))
 	if looksJSON {
-		if field, conflict := scanDuplicateMember(TrimUTF8BOM(body)); conflict {
+		if field, conflict := scanDuplicateMember(TrimUTF8BOM(body), observe); conflict {
 			return field, true
 		}
 	}
@@ -121,7 +128,7 @@ type duplicateScanner struct {
 	names  []byte
 }
 
-func scanDuplicateMember(body []byte) (string, bool) {
+func scanDuplicateMember(body []byte, observe func(string, []byte)) (string, bool) {
 	s := duplicateScanner{body: body}
 	s.hash.SetSeed(conflictHashSeed)
 	overflow := 0 // 超过 maxConflictDepth 后未闭合的括号数
@@ -138,6 +145,9 @@ func scanDuplicateMember(body []byte) (string, bool) {
 			if overflow > 0 {
 				overflow--
 			} else if n := len(s.stack); n > 0 {
+				if observe != nil && n == 1 {
+					s.observeField(i, observe)
+				}
 				if top := s.stack[n-1]; top.object {
 					s.hashes = s.hashes[:top.hashStart]
 				}
@@ -149,6 +159,9 @@ func scanDuplicateMember(body []byte) (string, bool) {
 			i++
 		case ',':
 			if n := len(s.stack); overflow == 0 && n > 0 {
+				if observe != nil && n == 1 {
+					s.observeField(i, observe)
+				}
 				if top := &s.stack[n-1]; top.object {
 					top.wantKey = true
 				} else {
@@ -464,7 +477,7 @@ func multipartConflictingField(contentType string, body []byte) (field string, c
 			continue
 		}
 		if doc := TrimUTF8BOM(data); LooksLikeJSON(doc) {
-			if field, conflict := scanDuplicateMember(doc); conflict {
+			if field, conflict := scanDuplicateMember(doc, nil); conflict {
 				return "session." + field, true, parts
 			}
 		}

@@ -237,6 +237,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		return rebuilt, nil
 	}
 
+	requestLog := hooks.requestLog()
 	parseClientPayload := func(turn int, raw []byte) (openAIWSClientPayload, error) {
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) == 0 {
@@ -275,6 +276,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				fmt.Sprintf("unsupported websocket request type: %s", eventType),
 				nil,
 			)
+		}
+		if turn > 1 {
+			requestLog.begin(raw, true)
 		}
 		if next, policyErr := applyOpenAIWSReasoningEffortPolicy(normalized, hooks); policyErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
@@ -527,7 +531,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		defer cancel()
 		message = restoreCodexToolNamesFromContext(c, message)
 		message = rewriteCodexResponseMetadataModelsETag(getOpenAIGroupIDFromContext(c), message)
-		return clientConn.Write(writeCtx, coderws.MessageText, message)
+		err := clientConn.Write(writeCtx, coderws.MessageText, message)
+		requestLog.wrote(message, err)
+		return err
 	}
 
 	readClientMessage := func() ([]byte, error) {
@@ -824,7 +830,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 			bridgePayloadRaw, writeBridgeMessage, cacheRule := prepareOpenAIWSBridgePromptCache(c, account, bridgePayloadRaw, currentBridgePayload.rawForHash, bridgeParentMissing, writeClientMessage)
 			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
-				ctx,
+				requestLog.bridgeContext(ctx, cacheRule),
 				c,
 				account,
 				token,
@@ -849,6 +855,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if result != nil {
 				// The HTTP payload can contain a policy rewrite or replayed configuration from an earlier turn.
 				result.RequestedReasoningEffort = currentBridgePayload.requestedReasoningEffort
+				if bridgeErr == nil {
+					requestLog.trace().SetRequestID(result.RequestID)
+					requestLog.FinishTurn()
+				}
 			}
 			if hooks != nil && hooks.AfterTurn != nil {
 				hooks.AfterTurn(turn, result, bridgeErr)
@@ -1163,7 +1173,14 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			upstreamPayload = promptCache.prepare(c, account, openAIWSPayloadStringFromRaw(upstreamPayload, "model"), upstreamPayload, currentClientPayload)
 			cacheRule = promptCache.rule()
 		}
+		span := openAIWSPooledShapeAttempt(requestLog.trace(), account, lease, turn, baseAcquireReq.Headers)
+		if span != nil {
+			span.KnownRequest(upstreamPayload, "responses_ws")
+			span.PromptCacheRule(cacheRule)
+			defer span.End("")
+		}
 		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(upstreamPayload), s.openAIWSWriteTimeout()); err != nil {
+			span.End("transport_error")
 			return nil, wrapOpenAIWSIngressTurnError(
 				"write_upstream",
 				fmt.Errorf("write upstream websocket request: %w", err),
@@ -1212,6 +1229,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		for {
 			upstreamMessage, readErr := lease.ReadMessageWithContextTimeout(ctx, s.openAIWSReadTimeout())
 			if readErr != nil {
+				endOpenAIWSShapeError(span, readErr)
 				lease.MarkBroken()
 				return nil, wrapOpenAIWSIngressTurnError(
 					"read_upstream",
@@ -1219,6 +1237,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					wroteDownstream,
 				)
 			}
+			span.Observe(upstreamMessage)
 			if normalized, changed := normalizeCompletedImageGenerationStatus(upstreamMessage); changed {
 				upstreamMessage = normalized
 			}
@@ -1367,6 +1386,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			// 终态下发前确定本轮计费用量。断连排水和正常写出复用同一个 result。
 			var result *OpenAIForwardResult
 			if isTerminalEvent || terminateOnRelayedError {
+				requestLog.trace().SetRequestID(responseID)
+				span.End("")
 				result = &OpenAIForwardResult{
 					RequestID:                     responseID,
 					Usage:                         usage,
@@ -1481,6 +1502,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						clientDisconnected,
 					)
 				}
+				requestLog.FinishTurn()
 				result.Duration = time.Since(turnStart)
 				if isTerminalEvent {
 					replayInput := replayCollector.Items()

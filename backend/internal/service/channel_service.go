@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/requestshape"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	"golang.org/x/sync/singleflight"
@@ -595,7 +596,9 @@ func (s *ChannelService) ResolveChannelMapping(ctx context.Context, groupID int6
 	if lk == nil {
 		return ChannelMappingResult{MappedModel: model}
 	}
-	return resolveMapping(lk, groupID, model)
+	result := resolveMapping(lk, groupID, model)
+	requestshape.From(ctx).SetChannel(result.ChannelID)
+	return result
 }
 
 // IsModelRestricted 检查模型是否被渠道限制。
@@ -623,7 +626,9 @@ func (s *ChannelService) ResolveChannelMappingAndRestrict(ctx context.Context, g
 	if lk == nil {
 		return ChannelMappingResult{MappedModel: model}, false
 	}
-	return resolveMapping(lk, *groupID, model), false
+	result := resolveMapping(lk, *groupID, model)
+	requestshape.From(ctx).SetChannel(result.ChannelID)
+	return result, false
 }
 
 // resolveMapping 基于已查找的渠道信息解析模型映射。

@@ -596,6 +596,9 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 		// 429默认回避配置
 		adminSettings.GET("/rate-limit-429-cooldown", h.Admin.Setting.GetRateLimit429CooldownSettings)
 		adminSettings.PUT("/rate-limit-429-cooldown", h.Admin.Setting.UpdateRateLimit429CooldownSettings)
+		adminSettings.GET("/request-structure-log", h.Admin.Setting.GetRequestStructureLog)
+		adminSettings.PUT("/request-structure-log", h.Admin.Setting.UpdateRequestStructureLog)
+		adminSettings.POST("/request-structure-log/test", h.Admin.Setting.TestRequestStructureLog)
 		adminSettings.GET("/account-error-policy-defaults", h.Admin.Setting.GetAccountErrorPolicyDefaults)
 		adminSettings.PUT("/account-error-policy-defaults", h.Admin.Setting.UpdateAccountErrorPolicyDefaults)
 		// OpenAI OAuth image-tool unavailable cooldown configuration

@@ -1,3 +1,5 @@
+import requestStructureLog from './requestStructureLog'
+
 export default {
     settings: {
       title: 'System Settings',
@@ -1123,6 +1125,7 @@ export default {
         securityWarning: 'Warning: This key provides full admin access. Keep it secure.',
         usage: 'Usage: Add to request header - x-api-key: <your-admin-api-key>'
       },
+      requestStructureLog,
       accountErrorPolicyDefaults: {
         title: 'Account Error Handling Defaults',
         description: 'Enter HTTP status codes from 100 to 599, separated by commas.',

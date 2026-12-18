@@ -57,7 +57,7 @@ func RejectConflictingRequestFields() gin.HandlerFunc {
 		}
 		requestmodel.ResetRequestBody(c.Request, body)
 
-		field, conflict := requestmodel.ConflictingField(c.GetHeader("Content-Type"), body)
+		field, conflict := scanRequestFields(c, body)
 		if !conflict {
 			c.Next()
 			return

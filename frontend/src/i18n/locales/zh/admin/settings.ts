@@ -1,3 +1,5 @@
+import requestStructureLog from './requestStructureLog'
+
 export default {
     settings: {
       title: '系统设置',
@@ -1117,6 +1119,7 @@ export default {
         securityWarning: '警告：此密钥拥有完整的管理员权限，请妥善保管。',
         usage: '使用方法：在请求头中添加 x-api-key: <your-admin-api-key>'
       },
+      requestStructureLog,
       accountErrorPolicyDefaults: {
         title: '账号错误处理默认值',
         description: '输入 100–599 的 HTTP 状态码，用英文逗号分隔。',
