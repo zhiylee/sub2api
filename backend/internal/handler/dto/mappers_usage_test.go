@@ -200,6 +200,36 @@ func TestUsageLogFromService_KeepsUserBillingAndIPWithoutAdminCostFields(t *test
 	require.NotContains(t, string(userJSON), "account_cost")
 }
 
+func TestUsageLogFromService_OpenAICacheDetailsAdminOnly(t *testing.T) {
+	log := &service.UsageLog{
+		InputTokens: 500, CacheReadTokens: 9500,
+		OpenAICacheDetails: &service.OpenAICacheDetails{
+			UpstreamCacheReadTokens: 8200, CacheSubsidyTokens: 1300, CacheSubsidyCost: 0.0123,
+			InstructionsCachedTokens: new(0), CacheSubsidyUpstreamCost: new(0.0), AttributionStatus: "missing",
+		},
+	}
+	require.Equal(t, 9500, UsageLogFromService(log).CacheReadTokens)
+	for _, value := range []any{log, UsageLogFromService(log), UsageLogFromServiceAdmin(&service.UsageLog{})} {
+		data, err := json.Marshal(value)
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "openai_cache_details")
+		require.NotContains(t, string(data), "cache_discount")
+		require.NotContains(t, string(data), "upstream_cache_read_tokens")
+		require.NotContains(t, string(data), "cache_subsidy")
+		require.NotContains(t, string(data), "OpenAICacheDetails")
+	}
+	data, err := json.Marshal(UsageLogFromServiceAdmin(log))
+	require.NoError(t, err)
+	var result map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &result))
+	require.JSONEq(t, `{
+		"upstream_cache_read_tokens":8200,"attributed_cached_tokens":null,
+		"instructions_tokens":null,"instructions_cached_tokens":0,"prompt_cache_rule":"",
+		"cache_subsidy_tokens":1300,"cache_subsidy_cost":0.0123,"cache_subsidy_upstream_cost":0,
+		"attribution_status":"missing"
+	}`, string(result["openai_cache_details"]))
+}
+
 func TestUsageLogFromService_UsersSeeRequestedReasoningEffortOnly(t *testing.T) {
 	t.Parallel()
 

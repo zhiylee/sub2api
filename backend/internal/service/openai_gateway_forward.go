@@ -1043,6 +1043,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	wsRetryLoop:
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			wsAttempts = attempt
+			httpCacheBilling(c).prepare(originalModel, billingModel, upstreamModel, "", nil, nil)
 			wsResult, wsErr = s.forwardOpenAIWSV2(
 				ctx,
 				c,
@@ -1171,6 +1172,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				wsResult.ImageInputSize = imageInputSize
 				wsResult.BillingModel = imageBillingModel
 			}
+			httpCacheBilling(c).attach(wsResult)
 			return wsResult, nil
 		}
 		s.writeOpenAIWSFallbackErrorResponse(c, account, wsErr)
@@ -1215,8 +1217,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				upstreamCtx, releaseUpstreamCtx, startTime.Add(firstOutput.timeout),
 			)
 		}
-		outbound, cacheRewritten := openAIPromptCacheHTTPBody(c, account, upstreamModel, body, isCompactRequest, cacheReplay)
-		if cacheRewritten {
+		outbound, cacheRule := openAIPromptCacheHTTPBody(c, account, upstreamModel, body, isCompactRequest, cacheReplay)
+		if cacheRule != "" {
 			syncOpenAIResponsesInstructionsEcho(c, outbound)
 		} else {
 			syncOpenAIResponsesInstructionsEchoRaw(c, requestView.HasInstructions, requestView.InstructionsRaw)
@@ -1483,6 +1485,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 
 		serviceTier := normalizeOpenAIServiceTier(requestView.ServiceTier)
+		httpCacheBilling(c).prepare(originalModel, billingModel, upstreamModel, cacheRule, serviceTier, reasoningEffort)
 		// 上游接受后只保留计费需要的标量，避免响应处理期间继续保活完整 input/tools map。
 		reqBody = nil
 
@@ -1627,6 +1630,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			forwardResult.SearchCount = searchCount
 		}
 		stampOpenAIResponsesUpstreamEndpoint(c, forwardResult)
+		httpCacheBilling(c).attach(forwardResult)
 		return forwardResult, nil
 	}
 }

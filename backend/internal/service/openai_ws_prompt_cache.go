@@ -148,5 +148,8 @@ func prepareOpenAIHTTPWSPromptCache(c *gin.Context, account *Account, model stri
 	fields := gjson.GetManyBytes(out, "instructions", "input")
 	payload["instructions"] = fields[0].Str
 	payload["input"] = json.RawMessage(fields[1].Raw)
+	if b := httpCacheBilling(c); b != nil {
+		b.rule = rule
+	}
 	return original
 }

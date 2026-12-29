@@ -421,7 +421,8 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		if clientStream {
 			upstreamCtx, attemptCancel = context.WithCancel(upstreamCtx)
 		}
-		outbound, _ := applyOpenAIPromptCache(account, upstreamModel, responsesBody)
+		outbound, cacheRule := applyOpenAIPromptCache(account, upstreamModel, responsesBody)
+		httpCacheBilling(c).prepareCompat(originalModel, billingModel, upstreamModel, cacheRule, outbound, responsesReq)
 		upstreamReq, buildErr := s.buildUpstreamRequest(upstreamCtx, c, account, outbound, token, true, promptCacheKey, false)
 		releaseUpstreamCtx()
 		if buildErr != nil {
@@ -526,6 +527,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		result, handleErr = s.handleChatBufferedStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime)
 	}
 	stampOpenAIResponsesUpstreamEndpoint(c, result)
+	httpCacheBilling(c).attach(result)
 
 	// cyber_policy：标记已设、error 已按 Chat Completions 格式发给客户端。丢弃 result、
 	// 返回哨兵，使 handler 落入 tokens=0 免费用量行（对齐 /v1/responses），不计费、不 failover。
@@ -1073,6 +1075,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			if event.Response != nil && event.Response.Usage != nil {
 				usage = copyOpenAIUsageFromResponsesUsage(event.Response.Usage)
 			}
+			s.applyCompatCacheBilling(c, &event, payload, &usage, imageCounter.Count())
 		}
 		if strings.TrimSpace(event.Type) == "response.incomplete" || IsOpenAIRefusalStreamEvent(event.Type, []byte(payload)) {
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), resp.Header.Get("x-request-id"))

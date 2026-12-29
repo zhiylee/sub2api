@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { apiClient } from '@/api/client'
 import AccountTestModal from '../AccountTestModal.vue'
 
 const { getAvailableModels, copyToClipboard } = vi.hoisted(() => ({
@@ -76,7 +77,7 @@ function mountModal(account: Record<string, unknown> = {
     } as any,
     global: {
       stubs: {
-        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        BaseDialog: { name: 'BaseDialog', template: '<div><slot /><slot name="footer" /></div>' },
         Select: { template: '<div class="select-stub"></div>' },
         TextArea: {
           props: ['modelValue'],
@@ -185,6 +186,50 @@ describe('AccountTestModal', () => {
       prompt: '',
       mode: 'text'
     })
+  })
+
+  it('缓存保存期间不能关闭或切换模型，保存后回传保留的补贴并恢复关闭', async () => {
+    const model = 'gpt-6.3-astra'
+    const info = { final_model: model, enabled: true, has_template: true, legacy_compat: true, aliases: [], version: 'old' }
+    let finishOldLoad!: () => void
+    getAvailableModels.mockReturnValueOnce(new Promise(resolve => {
+      finishOldLoad = () => resolve([{ id: 'stale' }])
+    })).mockResolvedValue([{ id: model }, { id: 'other' }])
+    global.fetch = vi.fn().mockResolvedValue(new Response([
+      { type: 'test_start', data: info }, { type: 'test_complete', success: true }
+    ].map(event => 'data: ' + JSON.stringify(event)).join('\n\n')))
+    const subsidies = { other: { limit_percent: 96, min_margin_percent: 16 } }
+    let finishSave!: () => void
+    vi.spyOn(apiClient, 'put').mockReturnValueOnce(new Promise(resolve => {
+      finishSave = () => resolve({ data: { models: ['other'], subsidies, version: 'new', legacy_compat: true } })
+    }))
+    const wrapper = mountModal({
+      id: 42, platform: 'openai', type: 'apikey',
+      extra: { openai_prompt_cache_models: [model, 'other'], openai_cache_subsidy: { [model]: subsidies.other } }
+    })
+    await wrapper.setProps({ show: true, initialCacheTest: true })
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.get('[data-testid="cache-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="cache-confirm"]').trigger('click')
+    finishOldLoad()
+    await flushPromises()
+    const close = wrapper.findAll('button').find(b => b.text() === 'common.close')!
+    expect(close.attributes()).toHaveProperty('disabled')
+    expect(wrapper.findAll('.select-stub[disabled]')).toHaveLength(2)
+    wrapper.getComponent({ name: 'BaseDialog' }).vm.$emit('close')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(wrapper.emitted('cache-updated')).toBeUndefined()
+    finishSave()
+    await flushPromises()
+    expect(wrapper.emitted('cache-saving')).toEqual([[true], [false]])
+    const updated = wrapper.emitted('cache-updated')?.[0][0] as any
+    expect(updated.extra.openai_cache_subsidy).toEqual(subsidies)
+    expect(updated.extra.openai_prompt_cache_models).toEqual(['other'])
+    await close.trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
   })
 
   it('OpenAI Compact 探测会携带 compact 测试模式', async () => {

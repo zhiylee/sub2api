@@ -13,16 +13,17 @@ import (
 )
 
 const (
-	OpenAIForceFastExtraKey      = "openai_force_fast"
-	OpenAIFreeFastExtraKey       = "openai_free_fast"
-	OpenAIForceUltrafastExtraKey = "openai_force_ultrafast"
-	OpenAIFreeUltrafastExtraKey  = "openai_free_ultrafast"
+	OpenAIForceFastExtraKey        = "openai_force_fast"
+	OpenAIFreeFastExtraKey         = "openai_free_fast"
+	OpenAIUpstreamFreeFastExtraKey = "openai_upstream_free_fast"
+	OpenAIForceUltrafastExtraKey   = "openai_force_ultrafast"
+	OpenAIFreeUltrafastExtraKey    = "openai_free_ultrafast"
 )
 
 // ValidateOpenAIAccountFastExtra validates explicitly supplied account settings.
 // Missing keys keep existing behavior; only OpenAI accounts consume these flags.
 func ValidateOpenAIAccountFastExtra(extra map[string]any) error {
-	for _, key := range []string{OpenAIForceFastExtraKey, OpenAIFreeFastExtraKey, OpenAIForceUltrafastExtraKey, OpenAIFreeUltrafastExtraKey} {
+	for _, key := range []string{OpenAIForceFastExtraKey, OpenAIFreeFastExtraKey, OpenAIUpstreamFreeFastExtraKey, OpenAIForceUltrafastExtraKey, OpenAIFreeUltrafastExtraKey} {
 		if value, exists := extra[key]; exists {
 			if _, ok := value.(bool); !ok {
 				return infraerrors.BadRequest("OPENAI_ACCOUNT_FAST_INVALID", key+" must be a boolean")
@@ -30,6 +31,17 @@ func ValidateOpenAIAccountFastExtra(extra map[string]any) error {
 		}
 	}
 	return nil
+}
+
+func upstreamBillsOpenAIFastAtStandard(account *Account, serviceTier string) bool {
+	if account == nil || !account.IsOpenAIApiKey() || !accountOpenAIFastEnabled(account, OpenAIUpstreamFreeFastExtraKey) {
+		return false
+	}
+	switch normalizeBillingServiceTier(serviceTier) {
+	case "priority", "fast":
+		return true
+	}
+	return false
 }
 
 func accountOpenAIFastEnabled(account *Account, key string) bool {

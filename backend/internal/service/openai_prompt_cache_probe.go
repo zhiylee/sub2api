@@ -22,6 +22,8 @@ import (
 
 const AccountTestModePromptCache = "prompt_cache"
 
+const promptCacheProbeTurns = 3
+
 type OpenAIPromptCacheProbeOptions struct {
 	Action   string `json:"action"`
 	Scenario string `json:"scenario"`
@@ -29,13 +31,14 @@ type OpenAIPromptCacheProbeOptions struct {
 }
 
 type promptCacheProbeInfo struct {
-	FinalModel  string    `json:"final_model"`
-	Aliases     []string  `json:"aliases"`
-	HasTemplate bool      `json:"has_template"`
-	Enabled     bool      `json:"enabled"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	Version     string    `json:"version"`
-	BaselineKey string    `json:"baseline_key"`
+	FinalModel   string    `json:"final_model"`
+	Aliases      []string  `json:"aliases"`
+	HasTemplate  bool      `json:"has_template"`
+	Enabled      bool      `json:"enabled"`
+	LegacyCompat bool      `json:"legacy_compat"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	Version      string    `json:"version"`
+	BaselineKey  string    `json:"baseline_key"`
 }
 
 type promptCacheProbeRound struct {
@@ -50,6 +53,7 @@ type promptCacheProbeRound struct {
 	CachedInstructions *int64                 `json:"instructions_cached_tokens,omitempty"`
 	Items              []promptCacheUsageItem `json:"items,omitempty"`
 	OK                 bool                   `json:"ok"`
+	validAttribution   bool
 }
 
 type promptCacheUsageItem struct {
@@ -77,6 +81,7 @@ func inspectPromptCacheModel(account *Account, requested string) (promptCachePro
 	info.FinalModel = final
 	info.UpdatedAt = account.UpdatedAt
 	info.Enabled = openAIPromptCacheEnabled(account, final)
+	info.LegacyCompat = openAIPromptCacheLegacyCompat(account)
 	template := openAIPromptCacheTemplate(final)
 	info.HasTemplate = template != ""
 	info.Aliases = []string{}
@@ -91,7 +96,8 @@ func inspectPromptCacheModel(account *Account, requested string) (promptCachePro
 	// saving and keep the baseline usable across an optimization toggle.
 	info.BaselineKey = promptCacheProbeDigest(account.ID, account.Credentials, account.ProxyID, upstreamModelsProxyURL(account),
 		account.IsOpenAIPassthroughEnabled(), account.GetHeaderOverrides(), requested, final, template, openAIPromptCacheInstructions)
-	info.Version = promptCacheProbeDigest(info.BaselineKey, openAIPromptCacheModels(account))
+	// 移除优化模型会清除补贴。若其他管理员刚修改了补贴，旧诊断页必须重新读取后再保存。
+	info.Version = promptCacheProbeDigest(info.BaselineKey, openAIPromptCacheModels(account), account.Extra[OpenAICacheSubsidyExtraKey], info.LegacyCompat)
 	return info, nil
 }
 
@@ -116,31 +122,44 @@ func (s *AccountTestService) TestOpenAIPromptCache(c *gin.Context, id int64, req
 		return
 	}
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: requested, Data: info})
+	complete := TestEvent{Type: "test_complete", Success: true}
 	if opts.Action != "inspect" {
-		if err := s.runPromptCacheProbe(c, account, info.FinalModel, opts); err != nil {
+		recommendation, err := s.runPromptCacheProbe(c, account, info.FinalModel, opts)
+		if err != nil {
 			_ = s.sendErrorAndEnd(c, err.Error())
 			return
 		}
+		if opts.Action == "compat" {
+			complete.Data = map[string]string{"recommendation": recommendation}
+		}
 	}
-	s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+	s.sendEvent(c, complete)
 }
 
-func (s *AccountTestService) runPromptCacheProbe(c *gin.Context, account *Account, model string, opts OpenAIPromptCacheProbeOptions) error {
+func (s *AccountTestService) runPromptCacheProbe(c *gin.Context, account *Account, model string, opts OpenAIPromptCacheProbeOptions) (string, error) {
 	if s.openaiGatewayService == nil || account.GetOpenAIApiKey() == "" || (account.ProxyID != nil && account.Proxy == nil) {
-		return errors.New("account credentials, proxy or gateway unavailable")
+		return "", errors.New("account credentials, proxy or gateway unavailable")
 	}
 	template := openAIPromptCacheTemplate(model)
-	switch opts.Scenario {
+	scenario := opts.Scenario
+	compat := opts.Action == "compat"
+	if compat {
+		if template == "" {
+			return "", errors.New("no built-in Codex template for this model")
+		}
+		scenario = "dev"
+	}
+	switch scenario {
 	case "top", "missing":
 		if template == "" {
-			return errors.New("no built-in Codex template for this model")
+			return "", errors.New("no built-in Codex template for this model")
 		}
 	case "dev", "dynamic":
 		if template == "" {
 			template = "You are a helpful assistant. Follow the user's instructions."
 		}
 	default:
-		return errors.New("unknown prompt cache scenario")
+		return "", errors.New("unknown prompt cache scenario")
 	}
 
 	type arm struct {
@@ -151,40 +170,54 @@ func (s *AccountTestService) runPromptCacheProbe(c *gin.Context, account *Accoun
 	switch opts.Action {
 	case "saved":
 		arms = []arm{{"saved", uuid.NewString(), account}}
-	case "compare", "off", "on":
-		for _, name := range []string{"off", "on"} {
-			if opts.Action != "compare" && opts.Action != name {
+	case "compare", "off", "on", "compat":
+		names := []string{"off", "on"}
+		if compat {
+			names = []string{"empty", "short"}
+		}
+		for _, name := range names {
+			if !compat && opts.Action != "compare" && opts.Action != name {
 				continue
 			}
 			clone := *account
 			clone.Extra = make(map[string]any, len(account.Extra)+1)
 			maps.Copy(clone.Extra, account.Extra)
 			delete(clone.Extra, openAIPromptCacheModelsKey)
-			if name == "on" {
+			if name != "off" {
 				clone.Extra[openAIPromptCacheModelsKey] = []string{model}
+			}
+			if compat {
+				clone.Extra[OpenAIPromptCacheLegacyCompatExtraKey] = name == "short"
 			}
 			arms = append(arms, arm{name, uuid.NewString(), &clone})
 		}
 	default:
-		return errors.New("unknown prompt cache action")
+		return "", errors.New("unknown prompt cache action")
 	}
 	ctx := c.Request.Context()
-	for turn := 1; turn <= 3; turn++ {
-		for _, arm := range arms {
+	var compatRows [promptCacheProbeTurns][2]promptCacheProbeRound
+	for turn := range promptCacheProbeTurns {
+		for idx, arm := range arms {
 			if err := ctx.Err(); err != nil {
-				return err
+				return "", err
 			}
-			payload := promptCacheProbeBody(model, arm.session, opts.Scenario, template, turn)
+			payload := promptCacheProbeBody(model, arm.session, scenario, template, turn+1)
 			body, rule := applyOpenAIPromptCache(arm.account, model, payload)
-			row := promptCacheProbeRound{Arm: arm.name, Turn: turn, Rule: rule}
+			row := promptCacheProbeRound{Arm: arm.name, Turn: turn + 1, Rule: rule}
 			err := s.openaiGatewayService.sendPromptCacheProbe(ctx, arm.account, model, arm.session, body, &row)
 			s.sendEvent(c, TestEvent{Type: "cache_round", Data: row})
 			if err != nil {
-				return err
+				return "", err
+			}
+			if compat {
+				compatRows[turn][idx] = row
 			}
 		}
 	}
-	return nil
+	if compat {
+		return recommendPromptCacheLegacyCompat(compatRows), nil
+	}
+	return "", nil
 }
 
 func promptCacheProbeBody(model, session, scenario, template string, turn int) []byte {
@@ -284,47 +317,29 @@ func readPromptCacheProbeStream(body io.Reader, model string, row *promptCachePr
 
 func (row *promptCacheProbeRound) readUsage(usage gjson.Result) {
 	count := func(n gjson.Result) *int64 {
-		if n.Type != gjson.Number || n.Int() < 0 || n.Float() != float64(n.Int()) {
-			return nil
+		if value, ok := openAICacheTokenCount(n); ok {
+			return new(int64(value))
 		}
-		value := n.Int()
-		return &value
+		return nil
 	}
 	row.Input = count(usage.Get("input_tokens"))
 	row.Output = count(usage.Get("output_tokens"))
 	row.Cached = count(usage.Get("input_tokens_details.cached_tokens"))
-
-	// 只有分项覆盖全部输入时才能与上游报告的缓存总量对照。不要回传分项标识或内容。
-	attribution := usage.Get("attribution")
-	var input, cached int64
-	seen, complete := false, row.Input != nil
-	for _, group := range []string{"items", "request_fields"} {
-		parts := attribution.Get(group)
-		if !parts.Exists() {
-			continue
-		}
-		if !parts.IsObject() && !(group == "items" && parts.IsArray()) {
-			complete = false
-			continue
-		}
-		parts.ForEach(func(key, part gjson.Result) bool {
-			seen = true
-			item := promptCacheUsageItem{Input: count(part.Get("input_tokens")), Cached: count(part.Get("cached_tokens"))}
-			if group == "items" && part.IsObject() {
-				row.Items = append(row.Items, item)
-			} else if group == "request_fields" && key.Str == "instructions" {
-				row.Instructions, row.CachedInstructions = item.Input, item.Cached
-			}
-			if !complete || item.Input == nil || item.Cached == nil || *item.Cached > *item.Input || *item.Input > *row.Input-input {
-				complete = false
-			} else {
-				input += *item.Input
-				cached += *item.Cached
-			}
-			return true
-		})
+	// 诊断和计费共用分项校验。实测保留每项数字，不向管理端发送上游标识或内容。
+	a := parseOpenAICacheAttribution(usage)
+	row.validAttribution = a.Status == "valid"
+	if a.AttributedCachedTokens != nil {
+		row.AttributedCached = new(int64(*a.AttributedCachedTokens))
 	}
-	if seen && complete && input == *row.Input {
-		row.AttributedCached = &cached
-	}
+	instructions := usage.Get("attribution.request_fields.instructions")
+	row.Instructions = count(instructions.Get("input_tokens"))
+	row.CachedInstructions = count(instructions.Get("cached_tokens"))
+	usage.Get("attribution.items").ForEach(func(_, part gjson.Result) bool {
+		if part.IsObject() {
+			row.Items = append(row.Items, promptCacheUsageItem{
+				Input: count(part.Get("input_tokens")), Cached: count(part.Get("cached_tokens")),
+			})
+		}
+		return true
+	})
 }

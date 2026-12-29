@@ -26,8 +26,10 @@ func (repo *promptCacheTestRepo) GetByID(context.Context, int64) (*Account, erro
 	return repo.account, nil
 }
 
-func (repo *promptCacheTestRepo) UpdateOpenAIPromptCacheModels(_ context.Context, a *Account, models []string) (time.Time, error) {
-	a.Extra[openAIPromptCacheModelsKey] = models
+func (repo *promptCacheTestRepo) UpdateOpenAIPromptCacheSettings(_ context.Context, a *Account, updates map[string]any) (time.Time, error) {
+	for key, value := range updates {
+		a.Extra[key] = value
+	}
 	a.UpdatedAt = time.Now().UTC()
 	return a.UpdatedAt, nil
 }
@@ -162,7 +164,7 @@ func TestOpenAIPromptCacheProbeSaveAndRetest(t *testing.T) {
 	require.NoError(t, err)
 	account.UpdatedAt = account.UpdatedAt.Add(time.Second)
 	save := func(ver string, enable bool) (*OpenAIPromptCacheSettings, error) {
-		return svc.UpdateOpenAIPromptCacheModel(t.Context(), 42, "alias", info.FinalModel, ver, enable)
+		return svc.UpdateOpenAIPromptCacheModel(t.Context(), 42, "alias", info.FinalModel, ver, enable, nil)
 	}
 	updated, err := save(info.Version, true)
 	require.NoError(t, err)
@@ -190,13 +192,31 @@ func TestOpenAIPromptCacheProbeSaveAndRetest(t *testing.T) {
 	}
 }
 
+func TestOpenAIPromptCacheProbeProtectsConcurrentSubsidyEdit(t *testing.T) {
+	svc, account, _ := newPromptCacheTest([]string{"gpt-6.3-astra"})
+	info, err := inspectPromptCacheModel(account, "alias")
+	require.NoError(t, err)
+	account.Extra[OpenAICacheSubsidyExtraKey] = map[string]any{info.FinalModel: map[string]any{"limit_percent": 91, "min_margin_percent": 15}}
+	_, err = svc.UpdateOpenAIPromptCacheModel(t.Context(), account.ID, "alias", info.FinalModel, info.Version, false, nil)
+	require.ErrorIs(t, err, ErrPromptCacheSettingsChanged)
+	require.NotEmpty(t, account.Extra[OpenAICacheSubsidyExtraKey])
+	refreshed, err := inspectPromptCacheModel(account, "alias")
+	require.NoError(t, err)
+	saved, err := svc.UpdateOpenAIPromptCacheModel(t.Context(), account.ID, "alias", info.FinalModel, refreshed.Version, false, nil)
+	require.NoError(t, err)
+	require.Empty(t, account.Extra[OpenAICacheSubsidyExtraKey])
+	after, err := inspectPromptCacheModel(account, "alias")
+	require.NoError(t, err)
+	require.Equal(t, saved.Version, after.Version)
+}
+
 func TestOpenAIPromptCacheProbeSettingsWithNoModels(t *testing.T) {
 	svc, account, _ := newPromptCacheTest(nil)
 	delete(account.Extra, openAIPromptCacheModelsKey)
 	info, err := inspectPromptCacheModel(account, "alias")
 	require.NoError(t, err)
 	save := func() (*OpenAIPromptCacheSettings, error) {
-		return svc.UpdateOpenAIPromptCacheModel(t.Context(), 42, "alias", info.FinalModel, info.Version, false)
+		return svc.UpdateOpenAIPromptCacheModel(t.Context(), 42, "alias", info.FinalModel, info.Version, false, nil)
 	}
 	result, err := save()
 	require.NoError(t, err)

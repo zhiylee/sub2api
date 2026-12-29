@@ -178,6 +178,13 @@ func TestRunUpstreamToClient_ErrorAndDropPaths(t *testing.T) {
 		drop := &atomic.Bool{}
 		drop.Store(true)
 		dropped := &atomic.Int64{}
+		var completed int
+		state := &relayState{completeTurn: func(turn RelayTurnResult, payload []byte) []byte {
+			completed++
+			require.Equal(t, "resp_drop", turn.RequestID)
+			require.Equal(t, int64(1), gjson.GetBytes(payload, "response.usage.input_tokens").Int())
+			return payload
+		}}
 		runUpstreamToClient(
 			context.Background(),
 			newPassthroughTestFrameConn([]passthroughTestFrame{
@@ -189,7 +196,7 @@ func TestRunUpstreamToClient_ErrorAndDropPaths(t *testing.T) {
 			func(_ coderws.MessageType, _ []byte) error { return nil },
 			time.Now(),
 			time.Now,
-			&relayState{},
+			state,
 			nil,
 			nil,
 			nil,
@@ -207,6 +214,7 @@ func TestRunUpstreamToClient_ErrorAndDropPaths(t *testing.T) {
 		require.Equal(t, "drain_terminal", sig.stage)
 		require.True(t, sig.graceful)
 		require.Equal(t, int64(1), dropped.Load())
+		require.Equal(t, 1, completed)
 	})
 }
 

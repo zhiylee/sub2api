@@ -1727,6 +1727,8 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_responses_supported",
 		"openai_prompt_cache_models",
 		service.OpenAIPromptCacheLegacyCompatExtraKey,
+		service.OpenAICacheSubsidyExtraKey,
+		service.OpenAIUpstreamFreeFastExtraKey,
 		service.OpenAIAlphaSearchModeExtraKey,
 		service.OpenAIAlphaSearchProbeExtraKey,
 		// 透传开关必须进投影：候选过滤(ListSchedulableAccounts)读的是本投影，

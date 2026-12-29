@@ -448,36 +448,156 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
 
-  it('updates only the cache list when saving from diagnostics inside the edit form', async () => {
+  it('tracks unsaved compatibility changes and accepts the settings saved by diagnostics', async () => {
     const account = buildAccount()
     account.type = 'apikey'
     const wrapper = mountModal(account)
-    const changed = { ...account, extra: { openai_prompt_cache_models: ['gpt-6.3-astra'] } }
-    wrapper.getComponent({ name: 'AccountTestModal' }).vm.$emit('cache-updated', changed)
+    const compat = wrapper.get('[data-testid="cache-legacy-compat"]')
+    const diagnostics = wrapper.get('[data-testid="open-cache-diagnostics"]')
+    expect(compat.attributes('aria-checked')).toBe('true')
+    await compat.trigger('click')
+    expect(diagnostics.attributes()).toHaveProperty('disabled')
+    await compat.trigger('click')
+    expect(diagnostics.attributes()).not.toHaveProperty('disabled')
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const modal = wrapper.getComponent({ name: 'AccountTestModal' })
+    modal.vm.$emit('cache-saving', true)
+    wrapper.getComponent(BaseDialogStub).vm.$emit('close')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    const changed = { ...account, extra: {
+      openai_prompt_cache_models: ['gpt-6.3-astra'],
+      openai_prompt_cache_legacy_compat: false,
+      openai_cache_subsidy: { 'gpt-6.3-astra': { limit_percent: 97, min_margin_percent: 14 } }
+    } }
+    modal.vm.$emit('cache-updated', changed)
+    modal.vm.$emit('cache-saving', false)
     await flushPromises()
     expect(wrapper.get('[data-testid="prompt-cache-settings"]').text()).toContain('gpt-6.3-astra')
     expect(wrapper.emitted('updated')).toBeUndefined()
     expect(wrapper.emitted('cache-updated')?.[0]).toEqual([changed])
+    expect(compat.attributes('aria-checked')).toBe('false')
+    expect(diagnostics.attributes()).not.toHaveProperty('disabled')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra).toMatchObject(changed.extra)
     wrapper.unmount()
   })
 
   it('saves the selected cache models without changing the model whitelist', async () => {
     const account = buildAccount()
     account.type = 'apikey'
-    account.extra = { openai_prompt_cache_models: ['gpt-6.3-astra'], other: true }
+    account.extra = { openai_prompt_cache_models: ['gpt-6.3-astra'], openai_prompt_cache_legacy_compat: false, other: true }
     account.credentials.model_mapping = { 'gpt-5.4': 'gpt-5.4' }
     updateAccountMock.mockReset().mockResolvedValue(account)
     checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
     const wrapper = mountModal(account)
     const settings = wrapper.get('[data-testid="prompt-cache-settings"]')
     expect(settings.text()).toContain('gpt-6.3-astra')
+    const compat = settings.get('[data-testid="cache-legacy-compat"]')
+    expect(compat.attributes('aria-checked')).toBe('false')
+    await compat.trigger('click')
     await settings.get('[data-testid="rewrite-to-snapshot"]').trigger('click')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     await flushPromises()
     expect(updateAccountMock.mock.calls[0][1]).toMatchObject({
-      extra: { openai_prompt_cache_models: ['gpt-5.2-2025-12-11'], other: true },
+      extra: { openai_prompt_cache_models: ['gpt-5.2-2025-12-11'], openai_prompt_cache_legacy_compat: true, other: true },
       credentials: { model_mapping: account.credentials.model_mapping }
     })
+    wrapper.unmount()
+  })
+
+  it('edits only enabled model subsidies and separates upstream Fast from user pricing', async () => {
+    const account = buildAccount()
+    account.extra = {
+      openai_prompt_cache_models: ['gpt-6.3-astra', 'gpt-6.2-sol'],
+      openai_cache_subsidy: { 'gpt-6.3-astra': { limit_percent: 94, min_margin_percent: 20 } },
+      openai_upstream_free_fast: true,
+      openai_free_fast: true,
+      unrelated: 'keep'
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const [first, second] = wrapper.findAll('[data-testid="cache-subsidy-toggle"]')
+    const diagnostics = wrapper.get('[data-testid="open-cache-diagnostics"]')
+    expect(diagnostics.attributes()).not.toHaveProperty('disabled')
+    expect(first.attributes('aria-checked')).toBe('true')
+    expect(second.attributes('aria-checked')).toBe('false')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="cache-subsidy-missing-attribution"]').element.value).toBe('')
+    const limit = wrapper.get<HTMLInputElement>('[data-testid="cache-subsidy-limit"]')
+    expect(limit.element.value).toBe('94')
+    await limit.setValue('90.5')
+    expect(limit.element.checkValidity()).toBe(false)
+    expect(diagnostics.attributes()).toHaveProperty('disabled')
+    await limit.setValue('94')
+    expect(diagnostics.attributes()).not.toHaveProperty('disabled')
+    expect(account.extra.openai_cache_subsidy['gpt-6.3-astra'].limit_percent).toBe(94)
+    await first.trigger('click')
+    expect(diagnostics.attributes()).toHaveProperty('disabled')
+    await second.trigger('click')
+    await wrapper.get('[data-testid="cache-subsidy-limit"]').setValue('95')
+    await wrapper.get('[data-testid="cache-subsidy-margin"]').setValue('0')
+    await wrapper.get('[data-testid="openai-upstream-free-fast-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = updateAccountMock.mock.lastCall?.[1].extra
+    expect(extra.openai_cache_subsidy).toEqual({ 'gpt-6.2-sol': { limit_percent: 95, min_margin_percent: 0 } })
+    expect(extra).toMatchObject({ openai_upstream_free_fast: false, openai_free_fast: true, unrelated: 'keep' })
+    wrapper.unmount()
+  })
+
+  it('validates and clears the fallback hit rate without disabling itemized subsidies', async () => {
+    const account = buildAccount()
+    const rule = { limit_percent: 100, min_margin_percent: 10, missing_attribution_percent: 95 }
+    account.extra = {
+      openai_prompt_cache_models: ['gpt-6.3-astra'],
+      openai_cache_subsidy: { 'gpt-6.3-astra': rule }
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const fallback = wrapper.get<HTMLInputElement>('[data-testid="cache-subsidy-missing-attribution"]')
+    const diagnostics = wrapper.get('[data-testid="open-cache-diagnostics"]')
+    expect(fallback.element.value).toBe('95')
+    for (const value of ['-1', '95.5', '101']) {
+      await fallback.setValue(value)
+      expect(fallback.element.checkValidity()).toBe(false)
+    }
+    await fallback.setValue('0')
+    expect(fallback.element.checkValidity()).toBe(true)
+    expect(diagnostics.attributes()).toHaveProperty('disabled')
+    await fallback.setValue('95')
+    expect(diagnostics.attributes()).not.toHaveProperty('disabled')
+    await fallback.setValue('')
+    expect(fallback.element.checkValidity()).toBe(true)
+    expect(diagnostics.attributes()).toHaveProperty('disabled')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra.openai_cache_subsidy).toEqual({
+      'gpt-6.3-astra': { limit_percent: 100, min_margin_percent: 10 }
+    })
+    expect(rule.missing_attribution_percent).toBe(95)
+    wrapper.unmount()
+  })
+
+  it('clears a removed model’s subsidy even if diagnostics re-enable the optimization', async () => {
+    const account = buildAccount()
+    account.extra = {
+      openai_prompt_cache_models: ['gpt-6.3-astra'],
+      openai_cache_subsidy: { 'gpt-6.3-astra': { limit_percent: 91, min_margin_percent: 15 } }
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const modal = wrapper.getComponent({ name: 'AccountTestModal' })
+    for (const models of [[], ['gpt-6.3-astra']]) {
+      modal.vm.$emit('cache-updated', { ...account, extra: { openai_prompt_cache_models: models } })
+      await flushPromises()
+    }
+    expect(wrapper.get('[data-testid="cache-subsidy-toggle"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.get('[data-testid="open-cache-diagnostics"]').attributes()).not.toHaveProperty('disabled')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra.openai_cache_subsidy).toEqual({})
     wrapper.unmount()
   })
 

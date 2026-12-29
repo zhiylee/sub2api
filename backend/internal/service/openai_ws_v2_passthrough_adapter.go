@@ -1038,6 +1038,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		interTurnStarted:     make(chan struct{}, 1),
 		restoreResponseModel: func(payload []byte) []byte {
 			eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
+			if openAIWSMessageShouldParseUsage(eventType, payload) {
+				_, upstreamModel := usageMeta.turnModels("")
+				payload = openAIClientProgressUsage(account, upstreamModel, eventType, payload)
+			}
 			if !openAIWSEventMayContainModel(eventType) {
 				return payload
 			}
@@ -1297,7 +1301,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					truncateOpenAIWSLogValue(usageRaw, openAIWSLogValueMaxLen),
 				)
 			},
-			OnTurnComplete: func(turn openaiwsv2.RelayTurnResult) {
+			OnTurnCompleteWithPayload: func(turn openaiwsv2.RelayTurnResult, payload []byte) []byte {
 				turnNo := int(completedTurns.Add(1))
 				if hooks != nil && hooks.TurnStarted != nil && !turn.StartedAt.IsZero() {
 					hooks.TurnStarted(turnNo, turn.StartedAt)
@@ -1331,6 +1335,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					ImageCount:                    turnImageCount,
 					ImageOutputSizes:              turnImageSizes,
 				}
+				if openAICacheSuccessEvent(turn.TerminalEventType) {
+					payload = s.applyWSCacheBilling(ctx, hooks, turnNo, account, turnResult, clientFrameConn.promptCache.rule(), payload)
+				}
 				logOpenAIWSV2Passthrough(
 					"relay_turn_completed account_id=%d turn=%d request_id=%s terminal_event=%s turn_requested_model=%s turn_upstream_model=%s duration_ms=%d first_token_ms=%d input_tokens=%d output_tokens=%d cache_read_tokens=%d",
 					account.ID,
@@ -1348,6 +1355,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				if hooks != nil && hooks.AfterTurn != nil {
 					hooks.AfterTurn(turnNo, turnResult, nil)
 				}
+				return payload
 			},
 			BeforeClientWrite: func(msgType coderws.MessageType, payload []byte) {
 				if msgType == coderws.MessageText && openAIWSPassthroughIsTerminalOutput(payload) {

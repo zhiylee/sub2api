@@ -2,6 +2,47 @@ export default {
   promptCache: {
     models: 'Models for instruction caching',
     title: 'Cache diagnostics',
+    legacyCompat: 'Compatibility with older Sub2API versions',
+    legacyCompatHint: 'Applies only to optimized models and their aliases on this account. When optimizing instructions, send a short top-level instruction to prevent older upstreams from adding defaults. Turn this off to send an empty string.',
+    compatHint: 'Both groups use the same leading developer message. Each runs three turns with either an empty string or a short instruction in the top-level instructions field.',
+    compatUnavailable: 'Compatibility tests require a built-in Codex template.',
+    instructionsByTurn: 'Top-level instructions tokens (turns 1 / 2 / 3)',
+    recommendation: {
+      enable: 'Enable compatibility. The upstream counted extra top-level instructions on all three turns with an empty string.',
+      disable: 'Disable compatibility. The empty string used zero top-level instruction tokens on all turns and cache hits were stable on turns 2 and 3.',
+      inconclusive: 'Inconclusive. Keep the current setting.'
+    },
+    compatScope: 'Compatibility affects all optimized models and their aliases on this account. Only the selected model was tested.',
+    apply: 'Apply recommendation',
+    confirmEnable: 'Enable compatibility with older Sub2API versions on this account and send a short instruction.',
+    confirmDisable: 'Disable compatibility with older Sub2API versions on this account and send an empty string.',
+    confirmAdd: 'Also add {model} to the optimization list.',
+    confirmApply: 'Confirm and apply',
+    subsidy: 'Cache subsidy',
+    subsidyHint: 'No subsidy applies when cache reads are zero or the breakdown is invalid. With a valid breakdown, only the cached input prefix counts. Top-level fields count separately. The hit rate cap and minimum margin apply to all subsidies. Upstream costs use the account billing multiplier. Removing a model clears its subsidy.',
+    removeSubsidy: 'Removing this model from optimization also clears its cache subsidy settings.',
+    subsidyLimit: 'Hit rate cap after subsidy (%)',
+    minMargin: 'Minimum gross margin (%)',
+    missingAttribution: 'Fallback hit rate (%)',
+    missingAttributionHint: 'The fallback applies only when the upstream reports cache hits without a breakdown. It increases billed cache reads toward the target rate (e.g. 95%), subject to the hit rate cap and minimum margin. Users see only the billed cache reads. Leave blank or enter 0 to disable.',
+    usage: {
+      rule: 'Cache rule',
+      status: 'Attribution check',
+      statuses: {
+        valid: 'Valid breakdown',
+        missing: 'Not reported',
+        invalid: 'Invalid breakdown',
+        input_mismatch: 'Input totals differ',
+        cached_mismatch: 'Itemized cache below upstream total'
+      },
+      instructions: 'Instructions · Input / Cached',
+      billed: 'Cache reads billed to user',
+      upstream: 'Upstream cache reads',
+      subsidyTokens: 'Subsidized tokens',
+      savings: 'Customer savings',
+      cost: 'Upstream cost incl. rate',
+      margin: 'Gross margin'
+    },
     hint: 'Select upstream models after mapping. An empty list disables optimization. For plain chats without instructions, a built-in Codex template can replace upstream defaults. Sync only refreshes the options.',
     unsaved: 'Save account changes before testing the current configuration.',
     route: 'Requested model → Upstream model',
@@ -13,6 +54,7 @@ export default {
     dynamic: 'Developer with a turn 2 override',
     synthetic: 'This model has no built-in template. Tests use a synthetic developer message. Plain chats remain unchanged.',
     run: {
+      compat: 'Compatibility · 6 requests',
       compare: 'Compare · 6 requests',
       saved: 'Saved · 3 requests',
       off: 'Original · 3 requests',
@@ -24,6 +66,7 @@ export default {
     reload: 'Reload settings',
     empty: 'No live test yet',
     result: {
+      compat: 'Empty string → Short instruction',
       compare: 'Original → Optimized',
       saved: 'Saved settings test',
       off: 'Original requests',
@@ -63,13 +106,14 @@ export default {
     remove: 'Remove model from optimization',
     enable: 'Add model to optimization',
     savedHint: 'Model setting saved. You can now test it.',
-    arm: { off: 'Off', on: 'On', saved: 'Saved' },
+    arm: { off: 'Off', on: 'On', saved: 'Saved', empty: 'Empty string', short: 'Short instruction' },
     rule: {
       unchanged: 'Unchanged',
+      continuation: 'Continued conversation',
       move_template: 'Moved template',
-      reuse_developer: 'Added short instruction',
-      fill_template: 'Added template and short instruction',
-      convert_system: 'Converted system template'
+      reuse_developer: 'Kept developer message',
+      fill_template: 'Added template',
+      convert_system: 'Converted system messages to developer messages'
     }
   }
 }

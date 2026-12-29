@@ -4,6 +4,7 @@ package ent
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"time"
@@ -651,6 +652,12 @@ func (_c *UsageLogCreate) SetNillableCacheTTLOverridden(v *bool) *UsageLogCreate
 	return _c
 }
 
+// SetOpenaiCacheDetails sets the "openai_cache_details" field.
+func (_c *UsageLogCreate) SetOpenaiCacheDetails(v jsontext.Value) *UsageLogCreate {
+	_c.mutation.SetOpenaiCacheDetails(v)
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *UsageLogCreate) SetCreatedAt(v time.Time) *UsageLogCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -1180,6 +1187,10 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.CacheTTLOverridden(); ok {
 		_spec.SetField(usagelog.FieldCacheTTLOverridden, field.TypeBool, value)
 		_node.CacheTTLOverridden = value
+	}
+	if value, ok := _c.mutation.OpenaiCacheDetails(); ok {
+		_spec.SetField(usagelog.FieldOpenaiCacheDetails, field.TypeJSON, value)
+		_node.OpenaiCacheDetails = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(usagelog.FieldCreatedAt, field.TypeTime, value)
@@ -2165,6 +2176,24 @@ func (u *UsageLogUpsert) SetCacheTTLOverridden(v bool) *UsageLogUpsert {
 // UpdateCacheTTLOverridden sets the "cache_ttl_overridden" field to the value that was provided on create.
 func (u *UsageLogUpsert) UpdateCacheTTLOverridden() *UsageLogUpsert {
 	u.SetExcluded(usagelog.FieldCacheTTLOverridden)
+	return u
+}
+
+// SetOpenaiCacheDetails sets the "openai_cache_details" field.
+func (u *UsageLogUpsert) SetOpenaiCacheDetails(v jsontext.Value) *UsageLogUpsert {
+	u.Set(usagelog.FieldOpenaiCacheDetails, v)
+	return u
+}
+
+// UpdateOpenaiCacheDetails sets the "openai_cache_details" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateOpenaiCacheDetails() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldOpenaiCacheDetails)
+	return u
+}
+
+// ClearOpenaiCacheDetails clears the value of the "openai_cache_details" field.
+func (u *UsageLogUpsert) ClearOpenaiCacheDetails() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldOpenaiCacheDetails)
 	return u
 }
 
@@ -3197,6 +3226,27 @@ func (u *UsageLogUpsertOne) SetCacheTTLOverridden(v bool) *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) UpdateCacheTTLOverridden() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateCacheTTLOverridden()
+	})
+}
+
+// SetOpenaiCacheDetails sets the "openai_cache_details" field.
+func (u *UsageLogUpsertOne) SetOpenaiCacheDetails(v jsontext.Value) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetOpenaiCacheDetails(v)
+	})
+}
+
+// UpdateOpenaiCacheDetails sets the "openai_cache_details" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateOpenaiCacheDetails() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateOpenaiCacheDetails()
+	})
+}
+
+// ClearOpenaiCacheDetails clears the value of the "openai_cache_details" field.
+func (u *UsageLogUpsertOne) ClearOpenaiCacheDetails() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearOpenaiCacheDetails()
 	})
 }
 
@@ -4395,6 +4445,27 @@ func (u *UsageLogUpsertBulk) SetCacheTTLOverridden(v bool) *UsageLogUpsertBulk {
 func (u *UsageLogUpsertBulk) UpdateCacheTTLOverridden() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateCacheTTLOverridden()
+	})
+}
+
+// SetOpenaiCacheDetails sets the "openai_cache_details" field.
+func (u *UsageLogUpsertBulk) SetOpenaiCacheDetails(v jsontext.Value) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetOpenaiCacheDetails(v)
+	})
+}
+
+// UpdateOpenaiCacheDetails sets the "openai_cache_details" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateOpenaiCacheDetails() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateOpenaiCacheDetails()
+	})
+}
+
+// ClearOpenaiCacheDetails clears the value of the "openai_cache_details" field.
+func (u *UsageLogUpsertBulk) ClearOpenaiCacheDetails() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearOpenaiCacheDetails()
 	})
 }
 

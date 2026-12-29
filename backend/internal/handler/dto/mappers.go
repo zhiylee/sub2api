@@ -241,6 +241,9 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	}
 	redactedCreds, credsStatus := RedactCredentials(a.Credentials)
 	extra := redactAccountManagedExtra(a.Extra)
+	if rules := a.OpenAICacheSubsidiesForEdit(); len(rules) > 0 {
+		extra[service.OpenAICacheSubsidyExtraKey] = rules
+	}
 	var ollamaCloudUsage *service.OllamaCloudUsageState
 	// platform=ollama_cloud 一律下发 state：不合格账号（反代 base_url、oauth
 	// 类型）也要把 EligibleReason 送到前端用量格做可解释提示。legacy 宿主
@@ -811,6 +814,7 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		BillingTier:             l.BillingTier,
 		AccountRateMultiplier:   l.AccountRateMultiplier,
 		AccountStatsCost:        l.AccountStatsCost,
+		OpenAICacheDetails:      l.OpenAICacheDetails,
 		IPAddress:               l.IPAddress,
 		Account:                 AccountSummaryFromService(l.Account),
 	}

@@ -10,7 +10,7 @@ import (
 )
 
 // Lock only for the final read-modify-write, never during the upstream probe.
-func (r *accountRepository) UpdateOpenAIPromptCacheModels(ctx context.Context, account *service.Account, models []string) (time.Time, error) {
+func (r *accountRepository) UpdateOpenAIPromptCacheSettings(ctx context.Context, account *service.Account, updates map[string]any) (time.Time, error) {
 	tx, err := r.client.Tx(ctx)
 	if err != nil {
 		return time.Time{}, err
@@ -30,7 +30,7 @@ func (r *accountRepository) UpdateOpenAIPromptCacheModels(ctx context.Context, a
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err = r.UpdateExtra(dbent.NewTxContext(ctx, tx), account.ID, map[string]any{"openai_prompt_cache_models": models}); err != nil {
+	if err = r.UpdateExtra(dbent.NewTxContext(ctx, tx), account.ID, updates); err != nil {
 		return time.Time{}, err
 	}
 	updated, err := tx.Account.Query().Where(dbaccount.IDEQ(account.ID)).Select(dbaccount.FieldUpdatedAt).Only(ctx)

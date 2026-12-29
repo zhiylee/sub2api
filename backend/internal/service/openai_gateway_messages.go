@@ -419,7 +419,8 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if account.Platform == PlatformGrok {
 			req, buildErr = buildGrokResponsesRequest(upstreamCtx, c, account, payload, token, grokCacheIdentity, s.cfg, s.settingService)
 		} else {
-			outbound, _ := applyOpenAIPromptCache(account, upstreamModel, payload)
+			outbound, cacheRule := applyOpenAIPromptCache(account, upstreamModel, payload)
+			httpCacheBilling(c).prepareCompat(originalModel, billingModel, upstreamModel, cacheRule, outbound, responsesReq)
 			req, buildErr = s.buildUpstreamRequest(upstreamCtx, c, account, outbound, token, isStream, promptCacheKey, false)
 		}
 		releaseUpstreamCtx()
@@ -610,6 +611,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 
 	// Propagate ServiceTier and ReasoningEffort to result for billing
+	httpCacheBilling(c).attach(result)
 	if handleErr == nil && result != nil {
 		if compatContinuationEnabled && promptCacheKey != "" && result.ResponseID != "" {
 			s.bindOpenAICompatSessionResponseID(ctx, c, account, promptCacheKey, result.ResponseID)
@@ -1049,6 +1051,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminalWithImages(
 								usage = copyOpenAIUsageFromResponsesUsage(response.Usage)
 							}
 							outputSlots.fillTerminalOutput(event.Type, response)
+							s.applyCompatCacheBilling(c, &event, payload, &usage, imageCounter.Count())
 							return response, usage, acc, prior, event.Type, []byte(payload), imageCounter, nil
 						}
 					}
@@ -1102,6 +1105,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminalWithImages(
 					usage = copyOpenAIUsageFromResponsesUsage(response.Usage)
 				}
 				outputSlots.fillTerminalOutput(event.Type, response)
+				s.applyCompatCacheBilling(c, &event, payload, &usage, imageCounter.Count())
 				return response, usage, acc, prior, event.Type, []byte(payload), imageCounter, nil
 			}
 
@@ -1267,6 +1271,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			if eventType == "response.incomplete" || IsOpenAIRefusalStreamEvent(eventType, []byte(payload)) {
 				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), resp.Header.Get("x-request-id"))
 			}
+			s.applyCompatCacheBilling(c, &event, payload, &usage, imageCounter.Count())
 			// cyber_policy 致命不可重试：标记供 handler 事后记录；以 Anthropic SSE error 事件
 			// 回写让客户端感知并停止重试（F4），丢弃后续转换输出。
 			if eventType == "response.failed" || isBareErrorEvent {

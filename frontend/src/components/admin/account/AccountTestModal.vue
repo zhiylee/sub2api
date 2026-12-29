@@ -2,6 +2,8 @@
   <BaseDialog
     :show="show"
     :title="t('admin.accounts.testAccountConnection')"
+    :show-close-button="!cacheSaving"
+    :close-on-escape="!cacheSaving"
     :width="testMode === 'prompt_cache' ? 'wide' : 'normal'"
     @close="handleClose"
   >
@@ -88,6 +90,7 @@
           :account="account"
           :model="selectedModelId"
           @busy="cacheBusy = $event"
+          @saving="setCacheSaving"
           @updated="emit('cache-updated', $event)"
         />
         <p v-else-if="!loadingModels" class="input-hint">{{ t('admin.accounts.selectTestModel') }}</p>
@@ -334,6 +337,8 @@
     <template #footer>
       <div class="flex justify-end gap-3">
         <button
+          type="button"
+          :disabled="cacheSaving"
           @click="handleClose"
           class="rounded-lg bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-200 dark:bg-dark-600 dark:text-gray-300 dark:hover:bg-dark-500"
         >
@@ -415,6 +420,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'cache-updated', account: Account): void
+  (e: 'cache-saving', saving: boolean): void
 }>()
 
 const terminalRef = ref<HTMLElement | null>(null)
@@ -433,6 +439,7 @@ const generatedVideos = ref<PreviewMedia[]>([])
 const previewImageUrl = ref('')
 const testMode = ref<'default' | 'compact' | 'prompt_cache'>('default')
 const cacheBusy = ref(false)
+const cacheSaving = ref(false)
 const grokTestMode = ref<'text' | 'image' | 'video' | 'search' | 'tts' | 'stt' | 'realtime'>('text')
 const uploadImageDataURL = ref('')
 const uploadImagePreview = ref('')
@@ -755,14 +762,17 @@ const pickDefaultModelForMode = () => {
 
 watch(
   () => props.show,
-  async (newVal) => {
+  async (newVal, _, onCleanup) => {
     if (newVal && props.account) {
+      // 快速重开时，旧请求不能再切换新弹窗中的模型，否则会卸载正在保存的诊断页。
+      let stale = false
+      onCleanup(() => { stale = true })
       testPrompt.value = ''
       testMode.value = props.initialCacheTest && supportsPromptCacheTest(props.account) ? 'prompt_cache' : 'default'
       grokTestMode.value = 'text'
       resetState()
-      await loadAvailableModels()
-      if (isGrokAccount.value) {
+      await loadAvailableModels(() => stale)
+      if (!stale && isGrokAccount.value) {
         pickDefaultModelForMode()
         applyDefaultPromptForMode()
       }
@@ -780,13 +790,14 @@ watch(grokTestMode, () => {
   applyDefaultPromptForMode()
 })
 
-const loadAvailableModels = async () => {
+const loadAvailableModels = async (isStale: () => boolean) => {
   if (!props.account) return
 
   loadingModels.value = true
   selectedModelId.value = '' // Reset selection before loading
   try {
     const models = await adminAPI.accounts.getAvailableModels(props.account.id)
+    if (isStale()) return
     availableModels.value = props.account.platform === 'gemini' || props.account.platform === 'antigravity'
       ? sortTestModels(models)
       : models
@@ -801,12 +812,13 @@ const loadAvailableModels = async () => {
       }
     }
   } catch (error) {
+    if (isStale()) return
     console.error('Failed to load available models:', error)
     // Fallback to empty list
     availableModels.value = []
     selectedModelId.value = ''
   } finally {
-    loadingModels.value = false
+    if (!isStale()) loadingModels.value = false
   }
 }
 
@@ -821,7 +833,13 @@ const resetState = () => {
   previewImageUrl.value = ''
 }
 
+function setCacheSaving(saving: boolean) {
+  cacheSaving.value = saving
+  emit('cache-saving', saving)
+}
+
 const handleClose = () => {
+  if (cacheSaving.value) return
   abortStream()
   emit('close')
 }
