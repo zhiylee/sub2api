@@ -22,7 +22,8 @@ import (
 )
 
 type updateServiceCacheStub struct {
-	data string
+	data         string
+	upstreamData string
 }
 
 func (s *updateServiceCacheStub) GetUpdateInfo(context.Context) (string, error) {
@@ -64,11 +65,11 @@ func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {
 		&updateServiceCacheStub{},
 		&updateServiceGitHubClientStub{
 			release: &GitHubRelease{
-				TagName: "v0.1.132",
-				Name:    "v0.1.132",
+				TagName: "v0.1.132-zy.1",
+				Name:    "v0.1.132-zy.1",
 			},
 		},
-		"0.1.132",
+		"0.1.132-zy.1",
 		"release",
 	)
 
@@ -90,50 +91,50 @@ func newRollbackTestService(current string, releases []*GitHubRelease) *UpdateSe
 
 func TestUpdateServiceListRollbackVersionsFiltersAndCaps(t *testing.T) {
 	releases := []*GitHubRelease{
-		{TagName: "v0.1.148", PublishedAt: "2026-07-09T00:00:00Z"},                       // newer than current: excluded
-		{TagName: "v0.1.147", PublishedAt: "2026-07-08T00:00:00Z"},                       // current: excluded
+		{TagName: "v0.1.148-zy.1", PublishedAt: "2026-07-09T00:00:00Z"},                  // newer than current: excluded
+		{TagName: "v0.1.147-zy.1", PublishedAt: "2026-07-08T00:00:00Z"},                  // current: excluded
 		{TagName: "v0.1.146-rc1", PublishedAt: "2026-07-07T12:00:00Z", Prerelease: true}, // prerelease: excluded
-		{TagName: "v0.1.146", PublishedAt: "2026-07-07T00:00:00Z"},
-		{TagName: "v0.1.145", PublishedAt: "2026-07-06T00:00:00Z", Draft: true}, // draft: excluded
-		{TagName: "v0.1.144", PublishedAt: "2026-07-05T00:00:00Z"},
-		{TagName: "v0.1.144", PublishedAt: "2026-07-05T00:00:00Z"}, // duplicate: excluded
-		{TagName: "v0.1.143", PublishedAt: "2026-07-04T00:00:00Z"},
-		{TagName: "v0.1.142", PublishedAt: "2026-07-03T00:00:00Z"}, // beyond cap of 3: excluded
+		{TagName: "v0.1.146-zy.1", PublishedAt: "2026-07-07T00:00:00Z"},
+		{TagName: "v0.1.145-zy.1", PublishedAt: "2026-07-06T00:00:00Z", Draft: true}, // draft: excluded
+		{TagName: "v0.1.144-zy.1", PublishedAt: "2026-07-05T00:00:00Z"},
+		{TagName: "v0.1.144-zy.1", PublishedAt: "2026-07-05T00:00:00Z"}, // duplicate: excluded
+		{TagName: "v0.1.143-zy.1", PublishedAt: "2026-07-04T00:00:00Z"},
+		{TagName: "v0.1.142-zy.1", PublishedAt: "2026-07-03T00:00:00Z"}, // beyond cap of 3: excluded
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService("0.1.147-zy.1", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, versions, 3)
-	require.Equal(t, "0.1.146", versions[0].Version)
-	require.Equal(t, "0.1.144", versions[1].Version)
-	require.Equal(t, "0.1.143", versions[2].Version)
+	require.Equal(t, "0.1.146-zy.1", versions[0].Version)
+	require.Equal(t, "0.1.144-zy.1", versions[1].Version)
+	require.Equal(t, "0.1.143-zy.1", versions[2].Version)
 }
 
 func TestUpdateServiceListRollbackVersionsSortsUnorderedInput(t *testing.T) {
 	releases := []*GitHubRelease{
-		{TagName: "v0.1.144"},
-		{TagName: "v0.1.146"},
-		{TagName: "v0.1.145"},
+		{TagName: "v0.1.144-zy.1"},
+		{TagName: "v0.1.146-zy.1"},
+		{TagName: "v0.1.145-zy.1"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService("0.1.147-zy.1", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, versions, 3)
-	require.Equal(t, "0.1.146", versions[0].Version)
-	require.Equal(t, "0.1.145", versions[1].Version)
-	require.Equal(t, "0.1.144", versions[2].Version)
+	require.Equal(t, "0.1.146-zy.1", versions[0].Version)
+	require.Equal(t, "0.1.145-zy.1", versions[1].Version)
+	require.Equal(t, "0.1.144-zy.1", versions[2].Version)
 }
 
 func TestUpdateServiceListRollbackVersionsEmptyWhenNoneOlder(t *testing.T) {
 	releases := []*GitHubRelease{
-		{TagName: "v0.1.147"},
-		{TagName: "v0.1.148"},
+		{TagName: "v0.1.147-zy.1"},
+		{TagName: "v0.1.148-zy.1"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService("0.1.147-zy.1", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
@@ -145,7 +146,7 @@ func TestUpdateServiceListRollbackVersionsPropagatesFetchError(t *testing.T) {
 	svc := NewUpdateService(
 		&updateServiceCacheStub{},
 		&updateServiceGitHubClientStub{recentErr: errors.New("github unavailable")},
-		"0.1.147",
+		"0.1.147-zy.1",
 		"release",
 	)
 
@@ -157,23 +158,23 @@ func TestUpdateServiceListRollbackVersionsPropagatesFetchError(t *testing.T) {
 
 func TestUpdateServiceRollbackToVersionRejectsDisallowedTargets(t *testing.T) {
 	releases := []*GitHubRelease{
-		{TagName: "v0.1.148"},
-		{TagName: "v0.1.147"},
-		{TagName: "v0.1.146"},
-		{TagName: "v0.1.145"},
-		{TagName: "v0.1.144"},
-		{TagName: "v0.1.143"},
-		{TagName: "v0.1.142"},
+		{TagName: "v0.1.148-zy.1"},
+		{TagName: "v0.1.147-zy.1"},
+		{TagName: "v0.1.146-zy.1"},
+		{TagName: "v0.1.145-zy.1"},
+		{TagName: "v0.1.144-zy.1"},
+		{TagName: "v0.1.143-zy.1"},
+		{TagName: "v0.1.142-zy.1"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService("0.1.147-zy.1", releases)
 
 	for _, target := range []string{
-		"",         // empty
-		"0.1.147",  // current version
-		"v0.1.147", // current version with prefix
-		"0.1.148",  // newer than current
-		"0.1.142",  // older than the 3 most recent
-		"9.9.9",    // nonexistent
+		"",              // empty
+		"0.1.147-zy.1",  // current version
+		"v0.1.147-zy.1", // current version with prefix
+		"0.1.148-zy.1",  // newer than current
+		"0.1.142-zy.1",  // older than the 3 most recent
+		"9.9.9",         // nonexistent
 	} {
 		err := svc.RollbackToVersion(context.Background(), target)
 		require.ErrorIs(t, err, ErrRollbackVersionNotAllowed, "target %q should be rejected", target)
@@ -184,12 +185,12 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 	// No platform asset in the release: the target passes the allowlist check
 	// and fails later at asset lookup, proving the version itself was accepted.
 	releases := []*GitHubRelease{
-		{TagName: "v0.1.147"},
-		{TagName: "v0.1.146"},
+		{TagName: "v0.1.147-zy.1"},
+		{TagName: "v0.1.146-zy.1"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService("0.1.147-zy.1", releases)
 
-	err := svc.RollbackToVersion(context.Background(), "v0.1.146")
+	err := svc.RollbackToVersion(context.Background(), "v0.1.146-zy.1")
 
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrRollbackVersionNotAllowed)
@@ -279,7 +280,7 @@ func TestUpdateServicePerformUpdateRejectsUnverifiedBinaryAndPreservesCurrent(t 
 	originalBytes := []byte("original-valid-binary")
 	require.NoError(t, os.WriteFile(exePath, originalBytes, 0o755))
 
-	archiveName := fmt.Sprintf("sub2api_0.2.0_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	archiveName := fmt.Sprintf("sub2api_0.2.0-zy.1_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
 	badPayload := []byte("corrupted-or-wrong-arch-payload-that-is-not-a-valid-executable-at-all")
 	archiveBytes := buildTarGzWithBinary(t, "sub2api", badPayload)
 
@@ -288,10 +289,10 @@ func TestUpdateServicePerformUpdateRejectsUnverifiedBinaryAndPreservesCurrent(t 
 		archiveName:  archiveName,
 		updateServiceGitHubClientStub: updateServiceGitHubClientStub{
 			release: &GitHubRelease{
-				TagName: "v0.2.0",
+				TagName: "v0.2.0-zy.1",
 				Assets: []GitHubAsset{
-					{Name: archiveName, BrowserDownloadURL: "https://github.com/Wei-Shaw/sub2api/releases/download/v0.2.0/" + archiveName},
-					{Name: "checksums.txt", BrowserDownloadURL: "https://github.com/Wei-Shaw/sub2api/releases/download/v0.2.0/checksums.txt"},
+					{Name: archiveName, BrowserDownloadURL: "https://github.com/zhiylee/sub2api/releases/download/v0.2.0-zy.1/" + archiveName},
+					{Name: "checksums.txt", BrowserDownloadURL: "https://github.com/zhiylee/sub2api/releases/download/v0.2.0-zy.1/checksums.txt"},
 				},
 			},
 		},
@@ -321,7 +322,7 @@ func TestUpdateServicePerformUpdateAndImmediateRollbackUsesCanonicalExePath(t *t
 	exePath := filepath.Join(dir, "sub2api")
 	require.NoError(t, os.WriteFile(exePath, validExeBytes, 0o755))
 
-	archiveName := fmt.Sprintf("sub2api_0.2.0_%s_%s.zip", runtime.GOOS, runtime.GOARCH)
+	archiveName := fmt.Sprintf("sub2api_0.2.0-zy.1_%s_%s.zip", runtime.GOOS, runtime.GOARCH)
 	archiveBytes := buildZipWithBinary(t, "sub2api", validExeBytes)
 
 	gh := &downloadableGitHubClientStub{
@@ -329,10 +330,10 @@ func TestUpdateServicePerformUpdateAndImmediateRollbackUsesCanonicalExePath(t *t
 		archiveName:  archiveName,
 		updateServiceGitHubClientStub: updateServiceGitHubClientStub{
 			release: &GitHubRelease{
-				TagName: "v0.2.0",
+				TagName: "v0.2.0-zy.1",
 				Assets: []GitHubAsset{
-					{Name: archiveName, BrowserDownloadURL: "https://github.com/Wei-Shaw/sub2api/releases/download/v0.2.0/" + archiveName},
-					{Name: "checksums.txt", BrowserDownloadURL: "https://github.com/Wei-Shaw/sub2api/releases/download/v0.2.0/checksums.txt"},
+					{Name: archiveName, BrowserDownloadURL: "https://github.com/zhiylee/sub2api/releases/download/v0.2.0-zy.1/" + archiveName},
+					{Name: "checksums.txt", BrowserDownloadURL: "https://github.com/zhiylee/sub2api/releases/download/v0.2.0-zy.1/checksums.txt"},
 				},
 			},
 		},

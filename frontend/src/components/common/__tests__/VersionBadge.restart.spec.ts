@@ -6,6 +6,9 @@ vi.mock('@/api/admin/system', () => ({
   restartService,
   performUpdate: vi.fn().mockResolvedValue({ need_restart: true })
 }))
+vi.mock('@/api/admin/upstream-release', () => ({
+  checkUpstreamRelease: vi.fn().mockResolvedValue({ has_new_release: false })
+}))
 vi.mock('@/stores', () => ({
   useAuthStore: () => ({ isAdmin: true }),
   useAppStore: () => ({
