@@ -489,8 +489,8 @@ func TestForwardAsAnthropic_ResponsesSupportedAccountStillUsesResponsesEndpoint(
 	require.Equal(t, "ok", gjson.Get(rec.Body.String(), "content.0.text").String())
 }
 
-// Outbound Chat Completions fallback payloads carry no service_tier; usage
-// tier reconciliation should follow the outbound body and observed response.
+// Without a forced tier, Messages fallback sends no service_tier.
+// The observed response tier is retained for diagnostics only.
 func TestForwardAsAnthropic_ForceChatCompletionsServiceTierReconciliation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -546,11 +546,11 @@ func TestForwardAsAnthropic_ForceChatCompletionsServiceTierReconciliation(t *tes
 			wantBilledTier: "",
 		},
 		{
-			name:              "buffered/response_flex_downgrade",
+			name:              "buffered/response_flex_observed_only",
 			inboundTier:       "priority",
 			upstreamTierField: `"service_tier":"flex",`,
 			stream:            false,
-			wantBilledTier:    "flex",
+			wantBilledTier:    "",
 		},
 		{
 			name:              "streaming/inbound_flex_response_default",
@@ -637,6 +637,9 @@ func TestForwardAsAnthropic_ForceChatCompletionsServiceTierReconciliation(t *tes
 				"converted Chat Completions body should not carry service_tier")
 			require.Nil(t, result.ServiceTier,
 				"outbound ServiceTier should reflect the serialized chat body")
+			if tc.upstreamTierField == `"service_tier":"flex",` {
+				require.Equal(t, "flex", result.UpstreamResponseServiceTier)
+			}
 
 			usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 			userRepo := &openAIRecordUsageUserRepoStub{}

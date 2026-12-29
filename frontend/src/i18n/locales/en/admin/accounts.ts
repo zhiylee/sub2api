@@ -681,11 +681,11 @@ export default {
         longContextBilling: 'API long-context pricing',
         longContextBillingDesc:
           'Disabled by default. Enable only when this account\'s upstream charges OpenAI API long-context rates above the model threshold.',
-        ignoreDefaultServiceTierDowngrade: 'Ignore upstream default service tier downgrade',
+        ignoreDefaultServiceTierDowngrade: 'Ignore upstream default service tier downgrade (upstream compatibility)',
         ignoreDefaultServiceTierDowngradeDesc:
-          'Off by default. Only applies to custom URLs. For Codex relays that always return service_tier=default, retain outbound Fast / Ultrafast billing. Explicit flex downgrades and no-promotion rules still apply. Direct OpenAI API requests always honor actual downgrades.',
+          'This build bills OpenAI requests by the final outbound tier. This setting is saved for compatibility with the official build and has no effect on billing here.',
         ignoreDefaultServiceTierDowngradeCustomBaseUrlHint:
-          'Custom Base URL detected: if this upstream is backed by a self-hosted or third-party Codex pool, enable this option to prevent Fast / Ultrafast requests from being billed as Standard.',
+          'The outbound tier still applies when a custom relay reports default or flex.',
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           'Disabled by default. Enable to allow responses_websockets_v2 capability (still gated by global and account-type switches).',
