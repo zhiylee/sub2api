@@ -274,6 +274,7 @@ export default {
         description: '登录和注册的机器人防护',
         enableTurnstile: '启用 Turnstile',
         enableTurnstileHint: '需要 Cloudflare Turnstile 验证',
+        editKeys: '编辑 Turnstile 密钥',
         siteKey: '站点密钥',
         secretKey: '私密密钥',
         siteKeyHint: '从 Cloudflare Dashboard 获取',

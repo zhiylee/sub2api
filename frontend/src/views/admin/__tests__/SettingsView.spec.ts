@@ -954,6 +954,80 @@ describe("admin SettingsView payment visible method controls", () => {
     );
   });
 
+  const configuredTurnstile = {
+    ...baseSettingsResponse,
+    turnstile_enabled: true,
+    turnstile_site_key: "saved-site",
+    turnstile_secret_key_configured: true,
+  };
+
+  it("saves Codex prewarm settings without replaying Turnstile credentials", async () => {
+    getSettings.mockResolvedValueOnce(configuredTurnstile);
+    const wrapper = mountView();
+    await flushPromises();
+    await openSecurityTab(wrapper);
+    expect(wrapper.find("#turnstile-secret-key").exists()).toBe(false);
+    expect(wrapper.find("#turnstile-site-key").exists()).toBe(false);
+
+    await openGatewayTab(wrapper);
+    await wrapper.get("#reject-codex-prewarm").setValue(true);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    const payload = updateSettings.mock.calls[0][0];
+    expect(payload.reject_codex_prewarm).toBe(true);
+    expect(payload).not.toHaveProperty("turnstile_enabled");
+    expect(payload).not.toHaveProperty("turnstile_site_key");
+    expect(payload).not.toHaveProperty("turnstile_secret_key");
+  });
+
+  it("discards cancelled Turnstile edits and keeps an explicit rotation across tabs and retries", async () => {
+    getSettings.mockResolvedValueOnce(configuredTurnstile);
+    const wrapper = mountView();
+    await flushPromises();
+    await openSecurityTab(wrapper);
+    await wrapper.get('[data-testid="turnstile-edit"]').trigger("click");
+    await wrapper.get("#turnstile-site-key").setValue("discard-site");
+    await wrapper.get("#turnstile-secret-key").setValue("discard-secret");
+    await wrapper.get('[data-testid="turnstile-cancel"]').trigger("click");
+    await wrapper.get('[data-testid="turnstile-edit"]').trigger("click");
+    expect(wrapper.get<HTMLInputElement>("#turnstile-site-key").element.value).toBe("saved-site");
+    expect(wrapper.get<HTMLInputElement>("#turnstile-secret-key").element.value).toBe("");
+
+    await wrapper.get("#turnstile-secret-key").setValue("new-secret");
+    await openGatewayTab(wrapper);
+    expect(wrapper.find("#turnstile-secret-key").exists()).toBe(false);
+    updateSettings.mockRejectedValueOnce(new Error("save failed"));
+    updateSettings.mockResolvedValueOnce(configuredTurnstile);
+    for (let i = 0; i < 3; i++) {
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+    }
+    expect(updateSettings.mock.calls.map(([payload]) => payload.turnstile_secret_key)).toEqual([
+      "new-secret", "new-secret", undefined,
+    ]);
+    expect(updateSettings.mock.calls[0][0]).toMatchObject({
+      turnstile_enabled: true,
+      turnstile_site_key: "saved-site",
+    });
+  });
+
+  it("submits both Turnstile keys on initial setup", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openSecurityTab(wrapper);
+    await wrapper.get('[data-testid="captcha-enabled-toggle"]').setValue(true);
+    await wrapper.get("#turnstile-site-key").setValue("new-site");
+    await wrapper.get("#turnstile-secret-key").setValue("new-secret");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      turnstile_enabled: true,
+      turnstile_site_key: "new-site",
+      turnstile_secret_key: "new-secret",
+    }));
+  });
+
   it("人机验证切换到腾讯天御并保存四项配置", async () => {
     const wrapper = mountView();
     await flushPromises();

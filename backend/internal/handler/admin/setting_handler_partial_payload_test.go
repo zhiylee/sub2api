@@ -3,7 +3,10 @@
 package admin
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -118,6 +121,66 @@ func TestUpdateSettingsGrokDefaultBaseURLModeIsWritable(t *testing.T) {
 	}, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, service.GrokDefaultBaseURLModeEUWest1, repo.values[service.SettingKeyGrokDefaultBaseURLMode])
+}
+
+func TestUpdateSettingsKeepsUnchangedTurnstile(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
+		service.SettingKeyTurnstileEnabled:   "true",
+		service.SettingKeyTurnstileSiteKey:   "site-key",
+		service.SettingKeyTurnstileSecretKey: "stored-secret",
+	})
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	rec := doUpdateSettings(t, h, map[string]any{service.SettingKeyRejectCodexPrewarm: true}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "true", repo.values[service.SettingKeyRejectCodexPrewarm])
+	require.NotContains(t, repo.lastUpdates, service.SettingKeyTurnstileEnabled)
+	require.NotContains(t, repo.lastUpdates, service.SettingKeyTurnstileSiteKey)
+	require.NotContains(t, repo.lastUpdates, service.SettingKeyTurnstileSecretKey)
+	require.Contains(t, logs.String(), service.SettingKeyRejectCodexPrewarm)
+	require.NotContains(t, logs.String(), "turnstile_")
+
+	rec = doUpdateSettings(t, h, map[string]any{"turnstile_enabled": true, "turnstile_secret_key": ""}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotContains(t, repo.lastUpdates, service.SettingKeyTurnstileSecretKey)
+	require.Equal(t, "stored-secret", repo.values[service.SettingKeyTurnstileSecretKey])
+}
+
+type rejectingTurnstileVerifier struct {
+	secret string
+}
+
+func (v *rejectingTurnstileVerifier) VerifyToken(_ context.Context, secret, _, _ string) (*service.TurnstileVerifyResponse, error) {
+	v.secret = secret
+	return &service.TurnstileVerifyResponse{ErrorCodes: []string{"invalid-input-secret"}}, nil
+}
+
+func TestUpdateSettingsValidatesTurnstileKeysWhenEnabledFlagIsOmitted(t *testing.T) {
+	for _, tc := range []struct {
+		key, value, wantSecret string
+	}{
+		{"turnstile_site_key", "new-site", "stored-secret"},
+		{"turnstile_secret_key", "new-secret", "new-secret"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			h, repo := newStepUpSwitchTestHandler(t, map[string]string{
+				service.SettingKeyTurnstileEnabled:   "true",
+				service.SettingKeyTurnstileSiteKey:   "site-key",
+				service.SettingKeyTurnstileSecretKey: "stored-secret",
+			})
+			verifier := &rejectingTurnstileVerifier{}
+			h.turnstileService = service.NewTurnstileService(h.settingService, verifier)
+
+			rec := doUpdateSettings(t, h, map[string]any{tc.key: tc.value}, nil)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "TURNSTILE_INVALID_SECRET_KEY")
+			require.Equal(t, tc.wantSecret, verifier.secret)
+			require.Empty(t, repo.lastUpdates)
+		})
+	}
 }
 
 func TestUpdateSettingsRejectsTwoCaptchaProviders(t *testing.T) {

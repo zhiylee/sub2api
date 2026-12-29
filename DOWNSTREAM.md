@@ -52,6 +52,7 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.33..release/
 | FAST-001 | 账号级强制与免费 Fast / Ultra Fast | 保留档位优先级、优惠明细和 `253_usage_log_actual_cost_before_discount.sql` | `34ef353a9` |
 | CTX-001 | Codex Desktop Page、浏览器上下文和 HTTP 桥接 | 共用官方上下文解析，在 WS 转 HTTP 每轮重放时接入 | `0d911f1e0` |
 | WS-001 | 全站拒绝 Codex WebSocket 首帧预热 | 默认透传。同步时核对网关转发设置、WS 准入和回退，官方支持等价策略后迁移配置并退役 | `c7c8d1c79` |
+| SETTINGS-001 | 系统设置隔离 Turnstile 密钥编辑 | 保存其他设置时省略未编辑的凭据。官方支持显式编辑、局部校验及审计后退役 | 基于 `v0.2.33-zy.1` |
 | CI-001 | 固定版本 hotfix 镜像及产物版本验证 | 保留回归与 lint 修复，正式发布仅构建 Linux amd64 和 arm64 | `2228c0b43` |
 | CI-002 | [二开发版流程](.github/release-tools/README.md) | 分支并行测试与构建，正式 tag 复用同一提交的安装包，核验发布结果 | `2228c0b43` |
 | TEST-001 | Fast、Ultra Fast 与缓存写入回归 | 随 FAST-001 迁移，覆盖账号档位优先级、GPT-6.2 套餐资格和 30m / 12h 用量 | `34ef353a9` |

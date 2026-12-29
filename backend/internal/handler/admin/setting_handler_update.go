@@ -659,9 +659,15 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		req.SMTPUseTLS = previousSettings.SMTPUseTLS
 	}
 
-	turnstileEnabled := req.TurnstileEnabled
-	if _, sent := sentFields["turnstile_enabled"]; !sent {
-		turnstileEnabled = previousSettings.TurnstileEnabled
+	// 局部保存时，验证码互斥检查、凭证校验和审计都使用合并后的值。
+	_, turnstileEnabledSent := sentFields["turnstile_enabled"]
+	_, turnstileSiteKeySent := sentFields["turnstile_site_key"]
+	_, turnstileSecretKeySent := sentFields["turnstile_secret_key"]
+	if !turnstileEnabledSent {
+		req.TurnstileEnabled = previousSettings.TurnstileEnabled
+	}
+	if !turnstileSiteKeySent {
+		req.TurnstileSiteKey = previousSettings.TurnstileSiteKey
 	}
 	tencentCaptchaEnabled := req.TencentCaptchaEnabled
 	if _, sent := sentFields["tencent_captcha_enabled"]; !sent {
@@ -672,7 +678,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		aliyunCaptchaEnabled = previousSettings.AliyunCaptchaEnabled
 	}
 	enabledCaptchaProviders := 0
-	for _, enabled := range []bool{turnstileEnabled, tencentCaptchaEnabled, aliyunCaptchaEnabled} {
+	for _, enabled := range []bool{req.TurnstileEnabled, tencentCaptchaEnabled, aliyunCaptchaEnabled} {
 		if enabled {
 			enabledCaptchaProviders++
 		}
@@ -696,27 +702,28 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		req.TencentCaptchaRegion = service.TencentCaptchaRegionCN
 	}
 
-	// Turnstile 参数验证
-	if req.TurnstileEnabled {
+	// 未提交 Turnstile 设置时，旧配置缺项也不应阻止其他设置保存。
+	if req.TurnstileEnabled && (turnstileEnabledSent || turnstileSiteKeySent || turnstileSecretKeySent) {
 		// 检查必填字段
 		if req.TurnstileSiteKey == "" {
 			response.BadRequest(c, "Turnstile Site Key is required when enabled")
 			return
 		}
-		// 如果未提供 secret key，使用已保存的值（留空保留当前值）
-		if req.TurnstileSecretKey == "" {
-			if previousSettings.TurnstileSecretKey == "" {
-				response.BadRequest(c, "Turnstile Secret Key is required when enabled")
-				return
-			}
-			req.TurnstileSecretKey = previousSettings.TurnstileSecretKey
+		// 留空时仅用已存密钥校验，避免将旧密钥写回。
+		secretKey := req.TurnstileSecretKey
+		if secretKey == "" {
+			secretKey = previousSettings.TurnstileSecretKey
+		}
+		if secretKey == "" {
+			response.BadRequest(c, "Turnstile Secret Key is required when enabled")
+			return
 		}
 
 		// 当 site_key 或 secret_key 任一变化时验证（避免配置错误导致无法登录）
 		siteKeyChanged := previousSettings.TurnstileSiteKey != req.TurnstileSiteKey
-		secretKeyChanged := previousSettings.TurnstileSecretKey != req.TurnstileSecretKey
+		secretKeyChanged := previousSettings.TurnstileSecretKey != secretKey
 		if siteKeyChanged || secretKeyChanged {
-			if err := h.turnstileService.ValidateSecretKey(c.Request.Context(), req.TurnstileSecretKey); err != nil {
+			if err := h.turnstileService.ValidateSecretKey(c.Request.Context(), secretKey); err != nil {
 				response.ErrorFrom(c, err)
 				return
 			}
@@ -1577,13 +1584,13 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		TurnstileEnabled:                    req.TurnstileEnabled,
 		TurnstileSiteKey:                    req.TurnstileSiteKey,
 		TurnstileSecretKey:                  req.TurnstileSecretKey,
-		TencentCaptchaEnabled:               req.TencentCaptchaEnabled,
+		TencentCaptchaEnabled:               tencentCaptchaEnabled,
 		TencentCaptchaAppID:                 req.TencentCaptchaAppID,
 		TencentCaptchaAppSecretKey:          req.TencentCaptchaAppSecretKey,
 		TencentCaptchaCloudSecretID:         req.TencentCaptchaCloudSecretID,
 		TencentCaptchaCloudSecretKey:        req.TencentCaptchaCloudSecretKey,
 		TencentCaptchaRegion:                req.TencentCaptchaRegion,
-		AliyunCaptchaEnabled:                req.AliyunCaptchaEnabled,
+		AliyunCaptchaEnabled:                aliyunCaptchaEnabled,
 		AliyunCaptchaAccessKeyID:            req.AliyunCaptchaAccessKeyID,
 		AliyunCaptchaAccessKeySecret:        req.AliyunCaptchaAccessKeySecret,
 		AliyunCaptchaSceneID:                req.AliyunCaptchaSceneID,

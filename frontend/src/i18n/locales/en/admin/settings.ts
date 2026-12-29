@@ -274,6 +274,7 @@ export default {
         description: 'Bot protection for login and registration',
         enableTurnstile: 'Enable Turnstile',
         enableTurnstileHint: 'Require Cloudflare Turnstile verification',
+        editKeys: 'Edit Turnstile keys',
         siteKey: 'Site Key',
         secretKey: 'Secret Key',
         siteKeyHint: 'Get this from your Cloudflare Dashboard',

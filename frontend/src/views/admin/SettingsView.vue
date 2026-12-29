@@ -2053,7 +2053,7 @@
 
               <!-- Provider fields - Only show when enabled -->
               <div
-                v-if="captchaMasterEnabled"
+                v-if="captchaMasterEnabled && activeTab === 'security'"
                 class="border-t border-gray-100 pt-4 dark:border-dark-700"
               >
                 <!-- Provider Selector -->
@@ -2110,18 +2110,41 @@
 
                 <!-- Cloudflare Turnstile fields -->
                 <div
-                  v-if="captchaProviderSelection === 'turnstile'"
+                  v-if="captchaProviderSelection === 'turnstile' && !turnstileDraft"
+                  class="flex items-center justify-between gap-4"
+                >
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      {{ t("admin.settings.turnstile.siteKey") }}
+                    </p>
+                    <p class="mt-1 break-all font-mono text-sm">{{ form.turnstile_site_key }}</p>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm shrink-0"
+                    data-testid="turnstile-edit"
+                    @click="editTurnstileKeys"
+                  >
+                    {{ t("admin.settings.turnstile.editKeys") }}
+                  </button>
+                </div>
+                <div
+                  v-else-if="captchaProviderSelection === 'turnstile' && turnstileDraft"
                   class="grid grid-cols-1 gap-6"
                 >
                   <div>
                     <label
+                      for="turnstile-site-key"
                       class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                     >
                       {{ t("admin.settings.turnstile.siteKey") }}
                     </label>
                     <input
-                      v-model="form.turnstile_site_key"
+                      id="turnstile-site-key"
+                      v-model.trim="turnstileDraft.siteKey"
                       type="text"
+                      autocomplete="off"
+                      spellcheck="false"
                       class="input font-mono text-sm"
                       placeholder="0x4AAAAAAA..."
                     />
@@ -2139,13 +2162,17 @@
                   </div>
                   <div>
                     <label
+                      for="turnstile-secret-key"
                       class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                     >
                       {{ t("admin.settings.turnstile.secretKey") }}
                     </label>
                     <input
-                      v-model="form.turnstile_secret_key"
+                      id="turnstile-secret-key"
+                      v-model.trim="turnstileDraft.secretKey"
                       type="password"
+                      autocomplete="new-password"
+                      spellcheck="false"
                       class="input font-mono text-sm"
                       placeholder="0x4AAAAAAA..."
                     />
@@ -2159,6 +2186,15 @@
                       }}
                     </p>
                   </div>
+                  <button
+                    v-if="turnstileConfigured"
+                    type="button"
+                    class="btn btn-secondary btn-sm justify-self-start"
+                    data-testid="turnstile-cancel"
+                    @click="turnstileDraft = null"
+                  >
+                    {{ t("common.cancel") }}
+                  </button>
                 </div>
 
                 <!-- Tencent Captcha fields -->
@@ -9748,7 +9784,6 @@ type SettingsForm = Omit<
   channel_monitor_show_quota: boolean;
   channel_monitor_hide_user_ranking: boolean;
   smtp_password: string;
-  turnstile_secret_key: string;
   tencent_captcha_app_secret_key: string;
   tencent_captcha_cloud_secret_id: string;
   tencent_captcha_cloud_secret_key: string;
@@ -9901,7 +9936,6 @@ const form = reactive<SettingsForm>({
   // Cloudflare Turnstile
   turnstile_enabled: false,
   turnstile_site_key: "",
-  turnstile_secret_key: "",
   turnstile_secret_key_configured: false,
   tencent_captcha_enabled: false,
   tencent_captcha_app_id: "",
@@ -10105,6 +10139,16 @@ type CaptchaProviderSelection = "turnstile" | "tencent" | "aliyun";
 
 const captchaProviderSelection = ref<CaptchaProviderSelection>("turnstile");
 
+// Keep password managers out of the shared settings form until the admin edits the keys.
+const turnstileConfigured = computed(() =>
+  Boolean(form.turnstile_site_key && form.turnstile_secret_key_configured),
+);
+const turnstileDraft = ref<{ siteKey: string; secretKey: string } | null>(null);
+
+function editTurnstileKeys() {
+  turnstileDraft.value = { siteKey: form.turnstile_site_key, secretKey: "" };
+}
+
 function applyCaptchaSelection(provider: CaptchaProviderSelection | null): void {
   form.turnstile_enabled = provider === "turnstile";
   form.tencent_captcha_enabled = provider === "tencent";
@@ -10162,6 +10206,8 @@ function syncCaptchaProviderSelection(): void {
   } else if (form.turnstile_enabled) {
     captchaProviderSelection.value = "turnstile";
   }
+  turnstileDraft.value = null;
+  if (!turnstileConfigured.value) editTurnstileKeys();
 }
 
 type OpenAIAdvancedSchedulerOverrideKey =
@@ -11133,7 +11179,13 @@ const claudeSyncedVersionLabel = computed(() => {
 
 // Other tabs can save this form too. Only send a security switch if the
 // operator changed it since the last successful load or save in this view.
+const captchaSwitchKeys = [
+  "turnstile_enabled",
+  "tencent_captcha_enabled",
+  "aliyun_captcha_enabled",
+] as const;
 const securitySwitchKeys = [
+  ...captchaSwitchKeys,
   "totp_enabled",
   "passkey_enabled",
   "session_binding_enabled",
@@ -11245,7 +11297,6 @@ async function loadSettings() {
     registrationEmailSuffixWhitelistDraft.value = "";
     form.smtp_password = "";
     smtpPasswordManuallyEdited.value = false;
-    form.turnstile_secret_key = "";
     form.tencent_captcha_app_secret_key = "";
     form.tencent_captcha_cloud_secret_id = "";
     form.tencent_captcha_cloud_secret_key = "";
@@ -11657,10 +11708,6 @@ async function saveSettings() {
       smtp_from_email: form.smtp_from_email,
       smtp_from_name: form.smtp_from_name,
       smtp_use_tls: form.smtp_use_tls,
-      turnstile_enabled: form.turnstile_enabled,
-      turnstile_site_key: form.turnstile_site_key,
-      turnstile_secret_key: form.turnstile_secret_key || undefined,
-      tencent_captcha_enabled: form.tencent_captcha_enabled,
       tencent_captcha_app_id: form.tencent_captcha_app_id,
       tencent_captcha_app_secret_key:
         form.tencent_captcha_app_secret_key || undefined,
@@ -11669,7 +11716,6 @@ async function saveSettings() {
       tencent_captcha_cloud_secret_key:
         form.tencent_captcha_cloud_secret_key || undefined,
       tencent_captcha_region: form.tencent_captcha_region,
-      aliyun_captcha_enabled: form.aliyun_captcha_enabled,
       aliyun_captcha_access_key_id: form.aliyun_captcha_access_key_id,
       aliyun_captcha_access_key_secret:
         form.aliyun_captcha_access_key_secret || undefined,
@@ -11971,6 +12017,17 @@ async function saveSettings() {
         payload[key] = form[key];
       }
     }
+    // The three switches are mutually exclusive. Send them together on a provider change.
+    if (captchaSwitchKeys.some((key) => key in payload)) {
+      for (const key of captchaSwitchKeys) payload[key] = form[key];
+    }
+    const draft = turnstileDraft.value;
+    const keysChanged = draft && (draft.siteKey !== form.turnstile_site_key || draft.secretKey);
+    if (form.turnstile_enabled && (payload.turnstile_enabled || keysChanged)) {
+      payload.turnstile_enabled = true;
+      payload.turnstile_site_key = draft?.siteKey ?? form.turnstile_site_key;
+      if (draft?.secretKey) payload.turnstile_secret_key = draft.secretKey;
+    }
 
     const updated = await settingsStepUp.run(() =>
       adminAPI.settings.updateSettings(payload),
@@ -12012,7 +12069,7 @@ async function saveSettings() {
     registrationEmailSuffixWhitelistDraft.value = "";
     form.smtp_password = "";
     smtpPasswordManuallyEdited.value = false;
-    form.turnstile_secret_key = "";
+    syncCaptchaProviderSelection();
     form.aliyun_captcha_access_key_secret = "";
     form.linuxdo_connect_client_secret = "";
     form.dingtalk_connect_client_secret = "";
