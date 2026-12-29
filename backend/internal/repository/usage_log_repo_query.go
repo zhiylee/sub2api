@@ -140,6 +140,10 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 		args = append(args, *filters.EndTime)
 	}
 
+	scopeCondition, args := usageUserScopeCondition(ctx, "user_id", args)
+	if scopeCondition != "" {
+		conditions = append(conditions, scopeCondition)
+	}
 	whereClause := buildWhere(conditions)
 	var (
 		logs []service.UsageLog

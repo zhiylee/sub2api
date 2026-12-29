@@ -80,8 +80,11 @@ export interface CreateUsageCleanupTaskRequest {
   timezone?: string
 }
 
+export type UsageUserScope = 'user' | 'system'
+
 export interface AdminUsageQueryParams extends UsageQueryParams {
   user_id?: number
+  usage_scope?: UsageUserScope
   exact_total?: boolean
   billing_mode?: string
   upstream_model_mismatch?: boolean
@@ -118,6 +121,7 @@ export async function list(
  */
 export async function getStats(params: {
   user_id?: number
+  usage_scope?: UsageUserScope
   api_key_id?: number
   account_id?: number
   group_id?: number
@@ -143,9 +147,9 @@ export async function getStats(params: {
  * @param keyword - Email keyword to search
  * @returns List of matching users (max 30)
  */
-export async function searchUsers(keyword: string): Promise<SimpleUser[]> {
+export async function searchUsers(keyword: string, scope?: UsageUserScope): Promise<SimpleUser[]> {
   const { data } = await apiClient.get<SimpleUser[]>('/admin/usage/search-users', {
-    params: { q: keyword }
+    params: { q: keyword, usage_scope: scope }
   })
   return data
 }
@@ -156,8 +160,8 @@ export async function searchUsers(keyword: string): Promise<SimpleUser[]> {
  * @param keyword - Optional keyword to search in key name
  * @returns List of matching API keys (max 30)
  */
-export async function searchApiKeys(userId?: number, keyword?: string): Promise<SimpleApiKey[]> {
-  const params: Record<string, unknown> = {}
+export async function searchApiKeys(userId?: number, keyword?: string, scope?: UsageUserScope): Promise<SimpleApiKey[]> {
+  const params: Record<string, unknown> = { usage_scope: scope }
   if (userId !== undefined) {
     params.user_id = userId
   }
