@@ -5340,6 +5340,25 @@
                   </p>
                 </div>
 
+              <div class="flex items-center justify-between gap-4 border-b border-gray-100 pb-5 dark:border-dark-700">
+                <div>
+                  <label
+                    for="reject-codex-prewarm"
+                    class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    {{ t("admin.settings.gatewayForwarding.rejectCodexPrewarm") }}
+                  </label>
+                  <p id="reject-codex-prewarm-hint" class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.gatewayForwarding.rejectCodexPrewarmHint") }}
+                  </p>
+                </div>
+                <Toggle
+                  id="reject-codex-prewarm"
+                  v-model="form.reject_codex_prewarm"
+                  aria-describedby="reject-codex-prewarm-hint"
+                />
+              </div>
+
               <!-- OpenAI Responses 首 token 统计 -->
               <div class="border-b border-gray-100 pb-5 dark:border-dark-700 md:col-span-2">
                 <label
@@ -10023,6 +10042,7 @@ const form = reactive<SettingsForm>({
   openai_advanced_scheduler_weight_session_sticky: "",
   // Gateway forwarding behavior
   openai_ttft_mode: "semantic",
+  reject_codex_prewarm: false,
   enable_fingerprint_unification: true,
   enable_metadata_passthrough: false,
   enable_cch_signing: false,
@@ -11762,6 +11782,7 @@ async function saveSettings() {
       allow_ungrouped_key_scheduling: form.allow_ungrouped_key_scheduling,
       openai_ttft_mode:
         form.openai_ttft_mode === "visible" ? "visible" : "semantic",
+      reject_codex_prewarm: form.reject_codex_prewarm,
       enable_fingerprint_unification: form.enable_fingerprint_unification,
       enable_metadata_passthrough: form.enable_metadata_passthrough,
       enable_cch_signing: form.enable_cch_signing,

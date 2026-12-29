@@ -555,6 +555,8 @@ export default {
         grokBaseURLModeUSEast1: '区域 API（us-east-1）',
         grokBaseURLModeUSWest2: '区域 API（us-west-2）',
         grokBaseURLModeEUWest1: '区域 API（eu-west-1）',
+        rejectCodexPrewarm: '全站拒绝 Codex 预热',
+        rejectCodexPrewarmHint: '默认透传 Codex 在 WebSocket 首帧发送的预热请求。开启后全站拒绝这类请求，首轮响应可能稍慢，后续仍可通过 WebSocket 发送增量请求。',
         openaiTTFTMode: 'OpenAI Responses 首 token 统计口径',
         openaiTTFTModeSemantic: '历史兼容（语义事件）',
         openaiTTFTModeVisible: '真实可见输出',
