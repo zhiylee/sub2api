@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 
 import UsageView from '../UsageView.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
@@ -33,6 +34,8 @@ const {
 }))
 
 const messages: Record<string, string> = {
+  'dates.today': 'Today',
+  'dates.yesterday': 'Yesterday',
   'admin.dashboard.timeRange': 'Time range',
   'admin.dashboard.granularity': 'Granularity',
   'admin.dashboard.day': 'Day',
@@ -111,6 +114,7 @@ vi.mock('vue-i18n', async () => {
     ...actual,
     useI18n: () => ({
       t: (key: string) => messages[key] ?? key,
+      locale: ref('en'),
     }),
   }
 })
@@ -150,14 +154,14 @@ const usageLog = {
   native_compaction_v2: false,
 }
 
-function mountUsageView() {
+function mountUsageView(stubDateRangePicker = true) {
   return mount(UsageView, {
     global: {
       stubs: {
         AppLayout: simpleStub,
         Pagination: true,
         Select: true,
-        DateRangePicker: true,
+        DateRangePicker: stubDateRangePicker,
         Icon: true,
         UsageStatsCards: { name: 'UsageStatsCards', props: ['stats'], template: '<div />' },
         UsageTable: { ...chartStub, props: ['columns'] },
@@ -217,6 +221,10 @@ describe('user UsageView', () => {
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('invalidates the summary when the key changes and recovers on refresh', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
@@ -270,18 +278,23 @@ describe('user UsageView', () => {
     wrapper.unmount()
   })
 
-  it('loads logs, stats, model stats, and snapshot on first render', async () => {
-    const wrapper = mountUsageView()
+  it('loads the Today range on first render and after reset', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 2, 8, 0, 30))
+    const wrapper = mountUsageView(false)
     await flushPromises()
 
     const columnKeys = wrapper.findComponent(UsageTable).props('columns').map((column: { key: string }) => column.key)
     expect(columnKeys).toContain('latency')
     expect(columnKeys[columnKeys.indexOf('billing_mode') + 1]).toBe('service_tier')
     expect(columnKeys[columnKeys.length - 1]).toBe('ip_address')
-    expect(query).toHaveBeenCalled()
-    expect(getStats).toHaveBeenCalled()
-    expect(getDashboardModels).toHaveBeenCalled()
+    const todayRange = { start_date: '2026-03-08', end_date: '2026-03-08' }
+    const requests = [query, getStats, getDashboardModels, getDashboardSnapshotV2]
+    for (const request of requests) {
+      expect(request.mock.calls[0]?.[0]).toMatchObject(todayRange)
+    }
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
+      granularity: 'hour',
       include_trend: true,
       include_model_stats: false,
       include_group_stats: true,
@@ -289,6 +302,18 @@ describe('user UsageView', () => {
     expect(list).toHaveBeenCalledTimes(1)
     expect(list).toHaveBeenCalledWith(1, 100)
     expect(getAvailable).toHaveBeenCalled()
+    await wrapper.get('.date-picker-trigger').trigger('click')
+    expect(wrapper.get('.date-picker-preset-active').text()).toBe('Today')
+
+    await wrapper.findAll('.date-picker-preset').find((button) => button.text() === 'Yesterday')!.trigger('click')
+    await wrapper.get('.date-picker-apply').trigger('click')
+    expect(query.mock.lastCall?.[0]).toMatchObject({ start_date: '2026-03-07', end_date: '2026-03-07' })
+    await wrapper.findAll('button').find((button) => button.text() === 'Reset')!.trigger('click')
+    expect(wrapper.get('.date-picker-trigger').text()).toBe('Today')
+    for (const request of requests) {
+      expect(request.mock.lastCall?.[0]).toMatchObject(todayRange)
+    }
+    wrapper.unmount()
   })
 
   it('includes API keys after the first page in both record filters and queries by the selected key', async () => {
