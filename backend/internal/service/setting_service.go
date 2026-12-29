@@ -164,6 +164,7 @@ type SettingService struct {
 	openAIAPIKeyHealthBreakerCache    atomic.Value // *cachedOpenAIAPIKeyHealthBreakerSettings
 	openAIHTTPFirstOutputSettings     openAIHTTPFirstOutputSettingsCache
 	accountErrorPolicyDefaults        accountErrorPolicyDefaultsCache
+	requestStructureLogMu             sync.Mutex
 
 	channelMonitorRuntimeListenersMu sync.Mutex
 	channelMonitorRuntimeListeners   []func()

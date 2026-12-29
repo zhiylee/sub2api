@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/websearch"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	"github.com/Wei-Shaw/sub2api/internal/requestshape"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -243,6 +244,10 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 				zap.Int64("group_id", apiKey.Group.ID),
 			).Info("gateway.web_search.search_price_per_1k_explicit_free")
 		}
+	}
+	// Only web_search overrides the client ID in resolveUsageBillingRequestID.
+	if !isXSearch {
+		requestshape.From(c.Request.Context()).SetRequestID(searchRequestID)
 	}
 	h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 		if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{

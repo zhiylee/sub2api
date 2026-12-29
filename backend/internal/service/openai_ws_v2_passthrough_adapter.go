@@ -21,6 +21,7 @@ import (
 )
 
 type openAIWSClientFrameConn struct {
+	requestLog           *OpenAIWSRequestLog
 	conn                 *coderws.Conn
 	controlCtx           context.Context
 	interTurnIdleTimeout time.Duration
@@ -723,7 +724,12 @@ func (c *openAIWSClientFrameConn) WriteFrame(ctx context.Context, msgType coderw
 			payload = rewritten
 		}
 	}
-	return c.conn.Write(ctx, msgType, c.promptCache.restore(payload))
+	payload = c.promptCache.restore(payload)
+	err := c.conn.Write(ctx, msgType, payload)
+	if msgType == coderws.MessageText {
+		c.requestLog.wrote(payload, err)
+	}
+	return err
 }
 
 func (c *openAIWSClientFrameConn) Close() error {
@@ -1031,7 +1037,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	completedTurns := atomic.Int32{}
 	turnLifecycle := newOpenAIWSPassthroughTurnLifecycle(true)
 	var acceptedTurnStartedAt atomic.Pointer[time.Time]
+	requestLog := hooks.requestLog()
 	clientFrameConn := &openAIWSClientFrameConn{
+		requestLog:           requestLog,
 		conn:                 clientConn,
 		controlCtx:           ctx,
 		interTurnIdleTimeout: s.openAIWSIngressInterTurnIdleTimeout(),
@@ -1082,6 +1090,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					err := errors.New("overlapping response.create is not supported")
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 				}
+				requestLog.begin(originalFrame, false)
 				defer func() {
 					if !acceptedTurn {
 						turnLifecycle.cancelResponseCreate()
@@ -1235,12 +1244,16 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			cancel()
 		},
 	}
+	relayLog := openAIWSRelayLog{log: requestLog, account: account, headers: headers, cache: &clientFrameConn.promptCache}
+	defer relayLog.end("", nil)
 	upstreamFirstMessageSent := false
 	firstClientMessage = clientFrameConn.promptCache.prepare(c, account, capturedSessionModel, firstClientMessage, originalFirstClientMessage)
+	relayLog.begin(firstClientMessage)
 	firstWriteCtx, cancelFirstWrite := context.WithTimeout(ctx, s.openAIWSWriteTimeout())
 	firstWriteErr := relayUpstreamFrameConn.WriteFrame(firstWriteCtx, coderws.MessageText, firstClientMessage)
 	cancelFirstWrite()
 	if firstWriteErr != nil {
+		relayLog.end("write_upstream", firstWriteErr)
 		return wrapOpenAIWSIngressTurnError(
 			"write_upstream",
 			fmt.Errorf("write first upstream websocket request: %w", firstWriteErr),
@@ -1256,6 +1269,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				return msgType, payload, readErr
 			}
 			if (msgType == coderws.MessageText || msgType == coderws.MessageBinary) && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
+				relayLog.begin(payload)
 				return msgType, payload, nil
 			}
 			if writeErr := upstreamFrameConn.WriteFrame(readCtx, msgType, payload); writeErr != nil {
@@ -1302,6 +1316,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				)
 			},
 			OnTurnCompleteWithPayload: func(turn openaiwsv2.RelayTurnResult, payload []byte) []byte {
+				relayLog.complete(turn.RequestID)
 				turnNo := int(completedTurns.Add(1))
 				if hooks != nil && hooks.TurnStarted != nil && !turn.StartedAt.IsZero() {
 					hooks.TurnStarted(turnNo, turn.StartedAt)
@@ -1368,10 +1383,12 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					markOpenAIWSClientVisibleFailure(c, eventType, payload)
 				}
 				if msgType == coderws.MessageText && openAIWSPassthroughIsTerminalOutput(payload) {
+					relayLog.terminalWrite(writeErr)
 					turnLifecycle.finishTerminalWrite(writeErr == nil, clientFrameConn.markTurnCompleted)
 				}
 			},
 			BeforeRelayCancel: func(exit openaiwsv2.RelayExit) {
+				relayLog.beforeCancel(exit)
 				if context.Cause(ctx) != nil {
 					return
 				}
@@ -1391,6 +1408,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					return nil
 				}
 				imageTracker.Observe(msgType, payload)
+				relayLog.attempt.Load().Observe(payload)
 				eventType, _, _ := parseOpenAIWSEventEnvelope(payload)
 				if eventType == "response.created" {
 					failureAccountSideEffectsApplied = false
@@ -1530,6 +1548,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		turnCount,
 	)
 
+	relayLog.end(relayExit.Stage, relayExit.Err)
 	relayErr := relayExit.Err
 	var firstOutputTimeoutErr *openAIWSPassthroughFirstOutputTimeoutError
 	if errors.As(relayErr, &firstOutputTimeoutErr) {

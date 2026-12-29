@@ -1119,7 +1119,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		}
 
 		upstreamStart := time.Now()
-		resp, doErr := s.doOpenAIVideoDirectHTTP(upstreamReq, proxyURL, account, true)
+		resp, doErr := s.doOpenAIVideoInferenceWithShape(upstreamReq, proxyURL, account, true)
 		if turnHeaderTimer != nil {
 			turnHeaderTimer.Stop()
 		}
