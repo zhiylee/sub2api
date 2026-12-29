@@ -180,7 +180,8 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 			serverErrCh <- readErr
 			return
 		}
-		proxyErr := svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, account, "access-token-a", firstMessage, nil)
+		hooks := &OpenAIWSIngressHooks{MaxReasoningEffort: "high"}
+		proxyErr := svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, account, "access-token-a", firstMessage, hooks)
 		var failoverErr *UpstreamFailoverError
 		if !errors.As(proxyErr, &failoverErr) {
 			serverErrCh <- proxyErr
@@ -189,6 +190,10 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 		retryPayload, retryCurrentTurn := OpenAIWSCurrentTurnRetryPayload(proxyErr)
 		if !retryCurrentTurn || len(retryPayload) == 0 {
 			serverErrCh <- errors.New("missing current-turn retry payload")
+			return
+		}
+		if optionalStringValue(OpenAIWSCurrentTurnRequestedEffort(proxyErr)) != "persistent" {
+			serverErrCh <- errors.New("missing requested Persistent effort on failover")
 			return
 		}
 		failoverCh <- retryPayload
@@ -205,7 +210,7 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 	defer func() { _ = clientConn.CloseNow() }()
 
 	writeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	err = clientConn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-5.6-sol","input":[{"role":"user","content":"first"}]}`))
+	err = clientConn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-6.3-astra","input":[{"role":"user","content":"first"}]}`))
 	cancel()
 	require.NoError(t, err)
 
@@ -216,7 +221,7 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 	require.Equal(t, "response.completed", gjson.GetBytes(completed, "type").String())
 
 	writeCtx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
-	err = clientConn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-5.6-sol","previous_response_id":"resp_first","prompt_cache_key":"client-session","client_metadata":{"session_id":"client-session","thread_id":"client-thread"},"input":[{"type":"function_call_output","call_id":"call_1","output":"second"}]}`))
+	err = clientConn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"disabled"},"previous_response_id":"resp_first","prompt_cache_key":"client-session","client_metadata":{"session_id":"client-session","thread_id":"client-thread"},"input":[{"type":"function_call_output","call_id":"call_1","output":"second"}]}`))
 	cancel()
 	require.NoError(t, err)
 
@@ -232,7 +237,8 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 	case retryPayload := <-failoverCh:
 		require.NotEmpty(t, retryPayload)
 		require.False(t, gjson.GetBytes(retryPayload, "previous_response_id").Exists())
-		require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(retryPayload, "model").String())
+		require.Equal(t, "gpt-6.3-astra", gjson.GetBytes(retryPayload, "model").String())
+		require.Equal(t, "high", gjson.GetBytes(retryPayload, "reasoning.effort").String())
 		input := gjson.GetBytes(retryPayload, "input")
 		require.True(t, input.IsArray())
 		require.Len(t, input.Array(), 4)

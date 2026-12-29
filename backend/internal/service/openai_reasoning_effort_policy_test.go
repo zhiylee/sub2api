@@ -129,6 +129,24 @@ func TestCanonicalRequestedReasoningEffortFromConfigurationUpdates(t *testing.T)
 	}
 }
 
+func TestRequestedPersistentIgnoresTrailingUnknownUpdate(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	body := []byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"unknown"}}]}`)
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal(body, &parsed))
+	inspected, pending := InspectRequestedReasoningEffortWithIngressFields(body, model, "low", "", "", false)
+	require.False(t, pending)
+	for _, got := range []*string{
+		inspected,
+		CanonicalRequestedReasoningEffort(body),
+		CanonicalRequestedReasoningEffortWithFields(body, "low", "", ""),
+		CanonicalRequestedReasoningEffortFromReqBody(parsed),
+		ResolveRequestedReasoningEffort(body, "alias", model),
+	} {
+		require.Equal(t, ReasoningEffortPersistent, optionalStringValue(got))
+	}
+}
+
 func TestForwardedReasoningEffortFromConfigurationUpdates(t *testing.T) {
 	const astra = "gpt-6.3-astra"
 	for _, tc := range []struct{ name, model, input, want string }{

@@ -2554,12 +2554,27 @@ type requestedReasoningEffortScan struct {
 	hasExperimentalPersistent bool
 }
 
-func scanRequestedReasoningEffortFields(body []byte) requestedReasoningEffortScan {
+// An unknown trailing update cannot replace an active GPT-6.3 effort.
+// Keep disabled as a pending marker when the model is still an alias.
+func requestedResponsesInputEffort(body []byte, model string) string {
+	_, latest := latestResponsesInputEffort(body, nil)
+	if latest == "" || strings.EqualFold(latest, "disabled") || normalizeReasoningEffortMappingSource(latest) != "" {
+		return latest
+	}
+	_, active := latestResponsesInputEffort(body, func(raw string) bool {
+		return strings.EqualFold(raw, "disabled") || normalizeReasoningEffortMappingSource(raw) != ""
+	})
+	if strings.EqualFold(active, "disabled") || openai.GPT63ModelID(model) != "" {
+		return active
+	}
+	return latest
+}
+
+func scanRequestedReasoningEffortFields(body []byte, modelCandidates ...string) requestedReasoningEffortScan {
 	var scan requestedReasoningEffortScan
 	if len(body) == 0 {
 		return scan
 	}
-	_, scan.inputEffort = latestResponsesInputEffort(body, nil)
 	needTopScan := bytes.Contains(body, []byte("reasoning")) ||
 		bytes.Contains(body, []byte("output_config")) ||
 		bytes.Contains(body, []byte("model")) ||
@@ -2616,6 +2631,7 @@ func scanRequestedReasoningEffortFields(body []byte) requestedReasoningEffortSca
 	} else if reasoningEffortTop != "" {
 		scan.topOpenAIEffort = strings.Clone(reasoningEffortTop)
 	}
+	scan.inputEffort = requestedResponsesInputEffort(body, firstNonEmpty(firstNonEmpty(modelCandidates...), scan.bodyModel))
 	return scan
 }
 
@@ -2681,7 +2697,7 @@ func evaluateRequestedReasoningEffort(
 // InspectRequestedReasoningEffort extracts the client-requested effort and
 // whether the request carries an unresolved persistent marker in a single scan.
 func InspectRequestedReasoningEffort(body []byte, clientModel string) (effort *string, pendingPersistent bool) {
-	scan := scanRequestedReasoningEffortFields(body)
+	scan := scanRequestedReasoningEffortFields(body, clientModel)
 	var candidates []string
 	if strings.TrimSpace(clientModel) != "" {
 		candidates = []string{clientModel}
@@ -2704,7 +2720,6 @@ func InspectRequestedReasoningEffortWithIngressFields(
 	clientModel, reasoningEffort, reasoningEffortTop, outputConfigEffort string,
 	hasExperimentalPersistent bool,
 ) (effort *string, pendingPersistent bool) {
-	_, inputEffort := latestResponsesInputEffort(body, nil)
 	topOpenAI := strings.TrimSpace(reasoningEffort)
 	if topOpenAI == "" {
 		topOpenAI = strings.TrimSpace(reasoningEffortTop)
@@ -2713,6 +2728,7 @@ func InspectRequestedReasoningEffortWithIngressFields(
 	if bodyModel == "" && len(body) > 0 {
 		bodyModel = strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	}
+	inputEffort := requestedResponsesInputEffort(body, bodyModel)
 	var candidates []string
 	if bodyModel != "" {
 		candidates = []string{bodyModel}
@@ -2733,7 +2749,7 @@ func InspectRequestedReasoningEffortWithIngressFields(
 // derivation only inspects clientModel, while GPT-6.3 persistent markers check
 // effectiveTargetModel (or clientModel when effectiveTargetModel is empty).
 func ResolveRequestedReasoningEffort(body []byte, clientModel, effectiveTargetModel string) *string {
-	scan := scanRequestedReasoningEffortFields(body)
+	scan := scanRequestedReasoningEffortFields(body, effectiveTargetModel, clientModel)
 	var candidates []string
 	bodyModel := scan.bodyModel
 	if trimmedClient := strings.TrimSpace(clientModel); trimmedClient != "" {
@@ -2755,16 +2771,16 @@ func ResolveRequestedReasoningEffort(body []byte, clientModel, effectiveTargetMo
 // CanonicalRequestedReasoningEffortWithFields 与 CanonicalRequestedReasoningEffort 语义一致，
 // 直接消费入口单次扫描已提取的顶层 effort 字段与模型名，避免对大请求体重复扫描。
 func CanonicalRequestedReasoningEffortWithFields(body []byte, reasoningEffort, reasoningEffortTop, outputConfigEffort string, modelCandidates ...string) *string {
-	_, inputEffort := latestResponsesInputEffort(body, nil)
 	topOpenAI := strings.TrimSpace(reasoningEffort)
 	if topOpenAI == "" {
 		topOpenAI = strings.TrimSpace(reasoningEffortTop)
 	}
-	hasExperimentalPersistent := inputEffort == "" && hasResponsesExperimentalPersistent(body)
 	bodyModel := ""
 	if len(modelCandidates) == 0 && len(body) > 0 {
 		bodyModel = strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	}
+	inputEffort := requestedResponsesInputEffort(body, firstNonEmpty(firstNonEmpty(modelCandidates...), bodyModel))
+	hasExperimentalPersistent := inputEffort == "" && hasResponsesExperimentalPersistent(body)
 	effort, _ := evaluateRequestedReasoningEffort(
 		inputEffort,
 		topOpenAI,
@@ -2782,7 +2798,7 @@ func CanonicalRequestedReasoningEffortWithFields(body []byte, reasoningEffort, r
 // Empty or unknown values return nil. "max" is preserved even for models that
 // later persist "xhigh".
 func CanonicalRequestedReasoningEffort(body []byte, modelCandidates ...string) *string {
-	scan := scanRequestedReasoningEffortFields(body)
+	scan := scanRequestedReasoningEffortFields(body, modelCandidates...)
 	effort, _ := evaluateRequestedReasoningEffort(
 		scan.inputEffort,
 		scan.topOpenAIEffort,
@@ -3712,7 +3728,6 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any, modelC
 	if reqBody == nil {
 		return CanonicalRequestedReasoningEffort(nil, modelCandidates...)
 	}
-	inputEffort := latestResponsesInputEffortFromMap(reqBody, nil)
 	topOpenAI := ""
 	if reasoning, ok := reqBody["reasoning"].(map[string]any); ok {
 		if effort, ok := reasoning["effort"].(string); ok {
@@ -3732,6 +3747,12 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any, modelC
 	}
 	bodyModel, _ := reqBody["model"].(string)
 	bodyModel = strings.TrimSpace(bodyModel)
+	model := firstNonEmpty(firstNonEmpty(modelCandidates...), bodyModel)
+	var accept func(string) bool
+	if openai.GPT63ModelID(model) != "" {
+		accept = recognizedResponsesEffort(model)
+	}
+	inputEffort := latestResponsesInputEffortFromMap(reqBody, accept)
 	effort, _ := evaluateRequestedReasoningEffort(
 		inputEffort,
 		topOpenAI,

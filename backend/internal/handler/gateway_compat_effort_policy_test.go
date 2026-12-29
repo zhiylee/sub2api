@@ -102,6 +102,16 @@ func TestOpenAIResponsesUsageReportsPersistentModesAndAliases(t *testing.T) {
 			wantAdminArrow: "max",
 		},
 		{
+			name:           "aliased active Persistent followed by an unknown update",
+			upstreamModel:  "gpt-6.3-astra",
+			body:           `{"model":"public","reasoning":{"effort":"low"},"input":[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"unknown"}}]}`,
+			ceiling:        "high",
+			modelMapping:   map[string]any{"public": "gpt-6.3-astra"},
+			wantRequested:  "persistent",
+			wantForwarded:  "high",
+			wantAdminArrow: "high",
+		},
+		{
 			name:           "aliased model mapped to gpt-6.3-astra downgraded",
 			upstreamModel:  "gpt-6.3-astra",
 			body:           `{"model":"public","input":"hello","reasoning":{"effort":"disabled"}}`,

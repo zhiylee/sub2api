@@ -833,6 +833,21 @@ func TestForwardAsChatCompletions_APIKeyAutoDerivesStableIsolatedPromptCacheKey(
 	require.NotEqual(t, upstream.requests[1].Header.Get("session_id"), upstream.requests[2].Header.Get("session_id"))
 }
 
+func TestForwardAsChatCompletions_ActivePersistentEffort(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	body := []byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	account := rawGPT56ResponsesAPIKeyAccount(model, model)
+	upstream := &httpUpstreamRecorder{resp: openAICompatSSECompletedResponse("resp_active", model)}
+	svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	result, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", model)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Equal(t, "disabled", gjson.GetBytes(upstream.lastBody, "input.1.reasoning.effort").String())
+	require.Equal(t, ReasoningEffortPersistent, optionalStringValue(result.ReasoningEffort))
+}
+
 func TestForwardAsChatCompletions_ResponsesShapeDoesNotAutoDerivePromptCacheKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

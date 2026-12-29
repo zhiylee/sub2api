@@ -3507,6 +3507,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// pricing snapshot across both same-account and replacement attempts.
 	var replayBillingKey *service.APIKey
 	var replayPricingAt time.Time
+	var retryRequestedEffort *string
 	waitForWSSameAccountRetry := func(account *service.Account, failoverErr *service.UpstreamFailoverError) bool {
 		if account == nil || !wsSameAccountRetryAllowed(account, failoverErr, sameAccountRetryCount[account.ID]) {
 			return false
@@ -4032,6 +4033,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if result == nil {
 					return
 				}
+				if turn == 1 && retryRequestedEffort != nil {
+					result.RequestedReasoningEffort = retryRequestedEffort
+					if turnErr == nil {
+						retryRequestedEffort = nil
+					}
+				}
 				result.BillingModel = openAIWSTurnBillingModel(result, turnMapping, turnRequestedModel, turnUpstreamModel)
 				reqLog.Debug("openai.websocket_turn_billing",
 					zap.Int("turn", turn),
@@ -4127,6 +4134,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				}
 				wsAttemptMessage = nextAttemptMessage
 				if retryCurrentTurn {
+					if retryRequestedEffort == nil {
+						retryRequestedEffort = service.OpenAIWSCurrentTurnRequestedEffort(err)
+					}
 					if model := strings.TrimSpace(gjson.GetBytes(wsAttemptMessage, "model").String()); model != "" && model != wsAttemptModel {
 						wsAttemptModel = model
 						// Composite connections keep the route resolved at connect.

@@ -393,6 +393,15 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		return nil, fmt.Errorf("get access token: %w", err)
 	}
 
+	// A Responses-shaped Chat request can override the pinned effort in the active
+	// turn. Use the same outbound effort for cache pricing and final usage.
+	if isResponsesShape && hasGPT63ModelCandidate(upstreamModel) {
+		responsesReq.Reasoning = nil
+		if effort := extractOpenAIReasoningEffortFromBody(responsesBody, upstreamModel); effort != nil {
+			responsesReq.Reasoning = &apicompat.ResponsesReasoning{Effort: *effort}
+		}
+	}
+
 	// 6 & 7. Build and send upstream request, retrying boundedly if the upstream
 	// explicitly rejects a Responses-level field (e.g. max_output_tokens on a
 	// legacy Codex/OpenAI upstream).
