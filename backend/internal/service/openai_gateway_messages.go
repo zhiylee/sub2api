@@ -419,7 +419,8 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if account.Platform == PlatformGrok {
 			req, buildErr = buildGrokResponsesRequest(upstreamCtx, c, account, payload, token, grokCacheIdentity, s.cfg, s.settingService)
 		} else {
-			req, buildErr = s.buildUpstreamRequest(upstreamCtx, c, account, payload, token, isStream, promptCacheKey, false)
+			outbound, _ := applyOpenAIPromptCache(account, upstreamModel, payload)
+			req, buildErr = s.buildUpstreamRequest(upstreamCtx, c, account, outbound, token, isStream, promptCacheKey, false)
 		}
 		releaseUpstreamCtx()
 		if buildErr != nil {

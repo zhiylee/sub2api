@@ -24,6 +24,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if openaivideo.File(ctx) != nil {
 		return s.forwardOpenAICodexVideoRead(ctx, c, account, body)
 	}
+	clientEchoBody := body
 	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
 	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
@@ -618,6 +619,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": codexResult.Error.Error()}})
 			return nil, codexResult.Error
 		}
+		// Restore the original input for both synthesized prefixes and in-place role changes.
+		if cacheableDefault || codexResult.RewroteSystem {
+			c.Set(openAIPromptCacheInputKey, clientEchoBody)
+		}
 		setCodexToolNameReverse(c, codexResult.ToolNameReverse)
 		if codexResult.Modified {
 			markDecodedModified()
@@ -926,7 +931,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if err != nil {
 			return nil, err
 		}
-		_, hasPreviousResponseID := wsReqBody["previous_response_id"]
+		originalParentID, hasPreviousResponseID := wsReqBody["previous_response_id"]
 		logOpenAIWSModeDebug(
 			"forward_start account_id=%d account_type=%s model=%s stream=%v has_previous_response_id=%v",
 			account.ID,
@@ -1055,6 +1060,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				attempt,
 				wsLastFailureReason,
 				&agentTaskRecoveryTried,
+				originalParentID != nil,
 			)
 			if wsErr == nil {
 				break
@@ -1187,6 +1193,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	httpInvalidEncryptedTargetedRetried := filteredRetry
 	httpInvalidEncryptedFullRetried := filteredRetry
 	httpLineageAttemptBody := lineageEntryBody
+	cacheReplay := promptCacheStandalone
 	accountBoundHistoryRetryTried := filteredRetry
 	compactModelFallbackRetried := filteredRetry
 	agentTaskRecoveryTried := filteredRetry
@@ -1208,8 +1215,13 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				upstreamCtx, releaseUpstreamCtx, startTime.Add(firstOutput.timeout),
 			)
 		}
-		syncOpenAIResponsesInstructionsEchoRaw(c, requestView.HasInstructions, requestView.InstructionsRaw)
-		upstreamReq, err := s.buildUpstreamRequest(upstreamCtx, c, account, body, token, reqStream, promptCacheKey, isCodexCLI)
+		outbound, cacheRewritten := openAIPromptCacheHTTPBody(c, account, upstreamModel, body, isCompactRequest, cacheReplay)
+		if cacheRewritten {
+			syncOpenAIResponsesInstructionsEcho(c, outbound)
+		} else {
+			syncOpenAIResponsesInstructionsEchoRaw(c, requestView.HasInstructions, requestView.InstructionsRaw)
+		}
+		upstreamReq, err := s.buildUpstreamRequest(upstreamCtx, c, account, outbound, token, reqStream, promptCacheKey, isCodexCLI)
 		if headerGuard == nil {
 			releaseUpstreamCtx()
 		}
@@ -1220,9 +1232,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			return nil, err
 		}
 
-		// The native API-key path sends body unchanged after per-account
-		// normalization. Never replay tools, including implicit image bridges.
-		unsafeReplay := filteredRetry && (filteredHost == "" || imageIntent || !OpenAIRequestFilteredReplaySafe(c, body))
+		// Check the outbound copy after per-account cache rewriting.
+		// Never replay tools, including implicit image bridges.
+		unsafeReplay := filteredRetry && (filteredHost == "" || imageIntent || !OpenAIRequestFilteredReplaySafe(c, outbound))
 		wrongDestination := filteredHost != "" && (upstreamReq.URL.Scheme != "https" ||
 			!strings.EqualFold(strings.TrimSuffix(upstreamReq.URL.Hostname(), "."), filteredHost))
 		if unsafeReplay || wrongDestination {
@@ -1326,7 +1338,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			if filteredHost != "" && resp.StatusCode == http.StatusBadRequest && s.requestFilteredSignal(c, respBody) {
 				failure := requestFilteredFailure()
-				if readErr != nil || imageIntent || !OpenAIRequestFilteredReplaySafe(c, body) {
+				if readErr != nil || imageIntent || !OpenAIRequestFilteredReplaySafe(c, outbound) {
 					failure.NextAccountAction = NextAccountStop
 				}
 				logger.WriteSinkEvent("info", requestFilteredAuditComponent, "rejected", nil)
@@ -1385,6 +1397,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					return nil, retryErr
 				}
 				if retry {
+					// Stripping encrypted history can hide a compaction boundary.
+					cacheReplay = promptCacheNoFill
 					body = retryBody
 					requestView = newOpenAIRequestView(body)
 					reqBody = nil

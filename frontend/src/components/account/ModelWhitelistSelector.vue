@@ -4,6 +4,10 @@
     <div class="relative mb-3">
       <div
         @click="toggleDropdown"
+        tabindex="0"
+        :aria-expanded="showDropdown"
+        @keydown.enter.self.prevent="toggleDropdown"
+        @keydown.space.self.prevent="toggleDropdown"
         class="cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-dark-500 dark:bg-dark-700"
       >
         <div class="grid grid-cols-2 gap-1.5">
@@ -18,6 +22,7 @@
             </span>
             <button
               type="button"
+              :aria-label="`${t('common.remove')} ${model}`"
               @click.stop="removeModel(model)"
               class="shrink-0 rounded-full hover:bg-gray-200 dark:hover:bg-dark-500"
             >
@@ -56,6 +61,7 @@
             <button
               type="button"
               data-testid="select-model"
+              :aria-pressed="modelValue.includes(model.value)"
               class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm"
               @click="toggleModel(model.value)"
             >
@@ -95,6 +101,7 @@
     <!-- Quick Actions -->
     <div class="mb-4 flex flex-wrap gap-2">
       <button
+        v-if="!candidatesOnly"
         type="button"
         @click="fillRelated"
         class="rounded-lg border border-blue-200 px-3 py-1.5 text-sm text-blue-600 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/30"
@@ -173,6 +180,8 @@ const props = withDefaults(defineProps<{
     api_key: string
   }
   showSyncButton?: boolean
+  candidatesOnly?: boolean
+  extraModels?: string[]
 }>(), { showSyncButton: true })
 
 const emit = defineEmits<{
@@ -189,12 +198,14 @@ const searchQuery = ref('')
 const customModel = ref('')
 const isComposing = ref(false)
 const isSyncingUpstream = ref(false)
+const syncedCandidates = ref<string[]>([])
 let upstreamSyncVersion = 0
 
 watch(
   () => props.accountId,
   () => {
     upstreamSyncVersion += 1
+    syncedCandidates.value = []
     isSyncingUpstream.value = false
   }
 )
@@ -243,7 +254,10 @@ const availableOptions = computed(() => {
     }
   }
 
-  return allModels.filter(model => allowedModels.has(model.value))
+  const options = allModels.filter(model => allowedModels.has(model.value))
+  if (!props.candidatesOnly) return options
+  const models = new Set([...syncedCandidates.value, ...props.extraModels ?? [], ...props.modelValue, ...allowedModels])
+  return Array.from(models).filter(id => id && !id.includes('*')).map(value => ({ value, label: value }))
 })
 
 const filteredModels = computed(() => {
@@ -341,6 +355,12 @@ const syncUpstreamModels = async () => {
       return
     }
 
+    if (props.candidatesOnly) {
+      syncedCandidates.value = upstreamModels
+      searchQuery.value = ''
+      showDropdown.value = true
+      return
+    }
     if (!accountId) {
       emit('upstream-synced')
     }

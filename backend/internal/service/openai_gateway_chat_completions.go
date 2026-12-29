@@ -421,7 +421,8 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		if clientStream {
 			upstreamCtx, attemptCancel = context.WithCancel(upstreamCtx)
 		}
-		upstreamReq, buildErr := s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, promptCacheKey, false)
+		outbound, _ := applyOpenAIPromptCache(account, upstreamModel, responsesBody)
+		upstreamReq, buildErr := s.buildUpstreamRequest(upstreamCtx, c, account, outbound, token, true, promptCacheKey, false)
 		releaseUpstreamCtx()
 		if buildErr != nil {
 			attemptCancel()

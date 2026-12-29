@@ -225,3 +225,25 @@ func TestOpenAIGatewayService_OAuthResponses_InjectedInstructionsEchoRestored(t 
 		require.Equal(t, "client rule", sseResponseInstructions(t, rec.Body.String(), "response.completed").String())
 	})
 }
+
+func TestOpenAIResponsesCodexPrefixRestoresInput(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, tc := range []struct{ instructions, input string }{
+			{"", `"client text"`},
+			{`"instructions":"explicit",`, `[{"role":"system","content":"my rules","id":"legacy_id"},{"role":"user","content":"hi","id":9007199254740993}]`},
+		} {
+			body := `{"model":"gpt-6.3-astra",` + tc.instructions + `"input":` + tc.input + `}`
+			if stream {
+				body = strings.Replace(body, "{", `{"stream":true,`, 1)
+			}
+			upstream := instructionsEchoUpstream(`""`)
+			events := strings.ReplaceAll(instructionsEchoUpstreamSSE(`""`), `"instructions":`, `"input":[{"role":"developer","content":"upstream only"}],"instructions":`)
+			upstream.resp.Body = io.NopCloser(strings.NewReader(events))
+			_, rec, err := instructionsEchoForward(t, instructionsEchoOAuthAccount(false), upstream, body)
+			require.NoError(t, err)
+			require.Equal(t, "developer", gjson.GetBytes(upstream.lastBody, "input.0.role").Str)
+			require.Contains(t, rec.Body.String(), `"input":`+tc.input)
+			require.NotContains(t, rec.Body.String(), "upstream only")
+		}
+	}
+}

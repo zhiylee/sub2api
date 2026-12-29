@@ -363,6 +363,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 
 	agentTaskRecoveryTried := false
 	compactModelFallbackRetried := false
+	cacheReplay := promptCacheStandalone
 	accountBoundHistoryRetryTried := false
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	var resp *http.Response
@@ -381,8 +382,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		beginUpstreamResponseModelObservation(c)
 		SetOpsUpstreamModel(c, actualModel)
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
-		syncOpenAIResponsesInstructionsEcho(c, body)
-		upstreamReq, buildErr := s.buildUpstreamRequestOpenAIPassthrough(upstreamCtx, c, account, body, token)
+		outbound, _ := openAIPromptCacheHTTPBody(c, account, actualModel, body, isOpenAIResponsesCompactPath(c), cacheReplay)
+		syncOpenAIResponsesInstructionsEcho(c, outbound)
+		upstreamReq, buildErr := s.buildUpstreamRequestOpenAIPassthrough(upstreamCtx, c, account, outbound, token)
 		releaseUpstreamCtx()
 		if buildErr != nil {
 			return nil, buildErr
@@ -424,6 +426,8 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 					return nil, retryErr
 				}
 				if retry {
+					// Stripping encrypted history can hide a compaction boundary.
+					cacheReplay = promptCacheNoFill
 					body = retryBody
 					rejectedFieldRetryState.remember(body)
 					logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying passthrough request once without account-bound history (account: %s)", account.Name)
