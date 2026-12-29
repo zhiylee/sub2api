@@ -7365,6 +7365,12 @@
                 class="input font-mono text-sm"
               ></textarea>
             </div>
+
+            <ModelPlazaCalculatorSettings
+              v-if="form.model_plaza_enabled"
+              v-model="form.model_plaza_calculator"
+              :active="activeTab === 'features'"
+            />
           </div>
         </div>
 
@@ -9033,6 +9039,7 @@ import {
   type RechargeBonusTierDraft,
 } from "@/utils/rechargeBonus";
 import RegistrationEmailBlacklistEditor from "@/components/admin/settings/RegistrationEmailBlacklistEditor.vue";
+import ModelPlazaCalculatorSettings from "@/components/admin/settings/ModelPlazaCalculatorSettings.vue";
 import AccountErrorPolicyDefaultsSettings from "@/components/admin/settings/AccountErrorPolicyDefaultsSettings.vue";
 import OpenAIFirstOutputTimeoutSettings from "@/components/admin/settings/OpenAIFirstOutputTimeoutSettings.vue";
 import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
@@ -10058,7 +10065,7 @@ const form = reactive<SettingsForm>({
   available_channels_enabled: false,
   // Subscription feature switch (user sidebar "My Subscriptions" entry)
   subscription_enabled: true,
-  // Model Plaza feature switches + description
+  // Model Plaza
   model_plaza_enabled: false,
   model_plaza_require_auth: false,
   model_plaza_description: '',
@@ -11887,10 +11894,11 @@ async function saveSettings() {
       available_channels_enabled: form.available_channels_enabled,
       // Subscription feature switch
       subscription_enabled: form.subscription_enabled,
-      // Model Plaza feature switches + description
+      // Model Plaza
       model_plaza_enabled: form.model_plaza_enabled,
       model_plaza_require_auth: form.model_plaza_require_auth,
       model_plaza_description: form.model_plaza_description,
+      model_plaza_calculator: form.model_plaza_calculator,
       plugin_management_enabled: form.plugin_management_enabled,
       // Affiliate (邀请返利) feature switch
       affiliate_enabled: form.affiliate_enabled,

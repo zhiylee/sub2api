@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from "../client";
+import type { PlazaCalculatorConfig } from "@/api/modelPlaza";
 import { listPlatformIds } from "@/constants/platformCatalog";
 import type {
   AccountPlatform,
@@ -773,6 +774,7 @@ export interface SystemSettings {
   model_plaza_enabled: boolean;
   model_plaza_require_auth: boolean;
   model_plaza_description: string;
+  model_plaza_calculator?: PlazaCalculatorConfig;
   plugin_management_enabled: boolean;
 
   // Affiliate (邀请返利) feature switch
@@ -1086,6 +1088,7 @@ export interface UpdateSettingsRequest {
   model_plaza_enabled?: boolean;
   model_plaza_require_auth?: boolean;
   model_plaza_description?: string;
+  model_plaza_calculator?: PlazaCalculatorConfig;
   plugin_management_enabled?: boolean;
 
   // Affiliate (邀请返利) feature switch
@@ -1104,6 +1107,20 @@ export interface UpdateSettingsRequest {
 export async function getSettings(): Promise<SystemSettings> {
   const { data } = await apiClient.get<SystemSettings>("/admin/settings");
   return data;
+}
+
+export interface ModelPlazaGroupOption {
+  id: number;
+  name: string;
+  platform: string;
+  models: string[];
+}
+
+export async function getModelPlazaOptions(): Promise<ModelPlazaGroupOption[]> {
+  const { data } = await apiClient.get<{ groups: ModelPlazaGroupOption[] }>(
+    "/admin/settings/model-plaza-options",
+  );
+  return data.groups;
 }
 
 /**
@@ -1667,6 +1684,7 @@ export async function resetWebSearchUsage(payload: {
 
 export const settingsAPI = {
   getSettings,
+  getModelPlazaOptions,
   updateSettings,
   testSmtpConnection,
   sendTestEmail,

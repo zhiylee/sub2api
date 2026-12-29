@@ -266,19 +266,80 @@ func TestFilterPlazaVisibleGroups_SubscribedExclusiveGroup(t *testing.T) {
 	}
 }
 
-type plazaVarySettingRepo struct{ service.SettingRepository }
-
-func (plazaVarySettingRepo) GetMultiple(context.Context, []string) (map[string]string, error) {
-	return map[string]string{service.SettingKeyModelPlazaEnabled: "true"}, nil
+type plazaVarySettingRepo struct {
+	service.SettingRepository
+	calculator string
 }
 
-type plazaVaryChannelRepo struct{ service.ChannelRepository }
+func (r plazaVarySettingRepo) GetMultiple(context.Context, []string) (map[string]string, error) {
+	return map[string]string{
+		service.SettingKeyModelPlazaEnabled:    "true",
+		service.SettingKeyModelPlazaCalculator: r.calculator,
+	}, nil
+}
 
-func (plazaVaryChannelRepo) ListAll(context.Context) ([]service.Channel, error) { return nil, nil }
+type plazaVaryChannelRepo struct {
+	service.ChannelRepository
+	channels []service.Channel
+}
 
-type plazaVaryGroupRepo struct{ service.GroupRepository }
+func (r plazaVaryChannelRepo) ListAll(context.Context) ([]service.Channel, error) {
+	return r.channels, nil
+}
 
-func (plazaVaryGroupRepo) ListActive(context.Context) ([]service.Group, error) { return nil, nil }
+type plazaVaryGroupRepo struct {
+	service.GroupRepository
+	groups []service.Group
+}
+
+func (r plazaVaryGroupRepo) ListActive(context.Context) ([]service.Group, error) {
+	return r.groups, nil
+}
+
+func TestModelPlazaCalculatorVisibilityAndAdminOptions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	channels := plazaVaryChannelRepo{channels: []service.Channel{{
+		Status: service.StatusActive, GroupIDs: []int64{1, 2},
+		ModelPricing: []service.ChannelModelPricing{
+			{Platform: "openai", Models: []string{"free"}, InputPrice: testPtr(0)},
+			{Platform: "openai", Models: []string{"tier"}, Intervals: []service.PricingInterval{{OutputPrice: testPtr(2e-6)}}},
+			{Platform: "openai", Models: []string{"high-only"}, Intervals: []service.PricingInterval{{MinTokens: 100000, InputPrice: testPtr(2e-6)}}},
+			{Platform: "openai", Models: []string{"image"}, BillingMode: service.BillingModeImage, InputPrice: testPtr(1)},
+			{Platform: "openai", Models: []string{"unpriced"}},
+			{Platform: "anthropic", Models: []string{"private"}, OutputPrice: testPtr(1e-6)},
+		},
+	}}}
+	groups := plazaVaryGroupRepo{groups: []service.Group{
+		{ID: 1, Name: "A", Platform: "openai"},
+		{ID: 2, Name: "B", Platform: "anthropic", IsExclusive: true},
+	}}
+	plaza := service.NewModelPlazaService(channels, groups, nil, nil, nil)
+	settings := service.NewSettingService(plazaVarySettingRepo{
+		calculator: `{"recommended_models":["private","tier","image","free"],"default_groups":{"anthropic":2,"openai":1,"gemini":1}}`,
+	}, &config.Config{})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/model-plaza", nil)
+	NewModelPlazaHandler(plaza, nil, settings).Get(c)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var public struct {
+		Data modelPlazaResponse `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &public))
+	require.Equal(t, []string{"tier", "free"}, public.Data.Calculator.RecommendedModels)
+	require.Equal(t, map[string]int64{"openai": 1}, public.Data.Calculator.DefaultGroups)
+
+	// 管理端在广场不可用时仍可配置专属分组，但只取可计价的模型名。
+	w = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/admin/settings/model-plaza-options", nil)
+	NewModelPlazaHandler(plaza, nil, nil).GetAdminOptions(c)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.JSONEq(t, `{"code":0,"message":"success","data":{"groups":[
+		{"id":1,"name":"A","platform":"openai","models":["free","tier"]},
+		{"id":2,"name":"B","platform":"anthropic","models":["private"]}
+	]}}`, w.Body.String())
+}
 
 func TestModelPlazaHandler_VaryKeepsCORSOrigin(t *testing.T) {
 	gin.SetMode(gin.TestMode)

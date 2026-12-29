@@ -3,13 +3,55 @@
 package admin
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestUpdateSettingsPlazaCalculator(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{})
+	const key = service.SettingKeyModelPlazaCalculator
+	saved := doUpdateSettings(t, h, map[string]any{key: map[string]any{
+		"recommended_models": []string{"model-b", "model-a"},
+		"default_groups":     map[string]int{"openai": 4},
+	}}, nil)
+	require.Equal(t, http.StatusOK, saved.Code, saved.Body.String())
+	const want = `{"recommended_models":["model-b","model-a"],"default_groups":{"openai":4}}`
+	require.JSONEq(t, want, repo.values[key])
+	var payload struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(saved.Body.Bytes(), &payload))
+	require.JSONEq(t, want, string(payload.Data[key]))
+
+	omitted := doUpdateSettings(t, h, map[string]any{"model_plaza_enabled": true}, nil)
+	require.Equal(t, http.StatusOK, omitted.Code)
+	require.JSONEq(t, want, repo.values[key])
+
+	for _, invalid := range []map[string]any{
+		{"recommended_models": []string{"a", "b", "c", "d", "e"}},
+		{"recommended_models": []string{"a", " a "}},
+		{"recommended_models": []string{" "}},
+		{"recommended_models": []string{strings.Repeat("x", 513)}},
+		{"default_groups": map[string]int{"unknown": 1}},
+		{"default_groups": map[string]int{"openai": 0}},
+	} {
+		rec := doUpdateSettings(t, h, map[string]any{key: invalid}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.JSONEq(t, want, repo.values[key])
+	}
+
+	cleared := doUpdateSettings(t, h, map[string]any{key: map[string]any{
+		"recommended_models": []string{}, "default_groups": map[string]int{},
+	}}, nil)
+	require.Equal(t, http.StatusOK, cleared.Code)
+	require.JSONEq(t, `{"recommended_models":[],"default_groups":{}}`, repo.values[key])
+}
 
 // Saving settings is a whole-document PUT. A client that sends only the field it
 // cares about must not reset everything else: a payload as small as
