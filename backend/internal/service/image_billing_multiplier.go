@@ -28,7 +28,7 @@ func applyIndependentImageTokenRate(apiKey *APIKey, cost *CostBreakdown, tokenRa
 	}
 	nonImage := cost.InputCost + cost.OutputCost + cost.CacheCreationCost + cost.CacheReadCost
 	images := cost.ImageInputCost + cost.ImageOutputCost
-	cost.ActualCost = nonImage*math.Max(tokenRate, 0) + images*math.Max(imageRate, 0)
+	cost.ActualCost = nonImage*math.Max(usageRateMultiplier(cost, tokenRate), 0) + images*math.Max(imageRate, 0)
 }
 
 // Image-generation rows snapshot the active image rate. For mixed token bills
@@ -37,7 +37,7 @@ func imageUsageRateMultiplier(apiKey *APIKey, cost *CostBreakdown, tokenRate, im
 	if cost == nil || cost.BillingMode != string(BillingModeToken) || independentImageTokenRateApplies(apiKey, cost) {
 		return imageRate
 	}
-	return tokenRate
+	return usageRateMultiplier(cost, tokenRate)
 }
 
 func resolveVideoRateMultiplier(apiKey *APIKey, effectiveGroupMultiplier float64) float64 {

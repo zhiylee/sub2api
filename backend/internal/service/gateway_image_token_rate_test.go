@@ -15,7 +15,7 @@ func TestRecordUsageIndependentImageTokenRate(t *testing.T) {
 	for _, tc := range []struct {
 		name                                 string
 		openAI, independent, peak, multiTurn bool
-		rate                                 float64
+		rate, modelRate                      float64
 	}{
 		{name: "openai image edit", openAI: true, independent: true, rate: 1},
 		{name: "openai mixed turns", openAI: true, independent: true, multiTurn: true, rate: 1.5},
@@ -24,6 +24,9 @@ func TestRecordUsageIndependentImageTokenRate(t *testing.T) {
 		{name: "disabled keeps peak on all tokens", openAI: true, peak: true, rate: 1},
 		{name: "gemini image", independent: true, rate: 1},
 		{name: "gemini disabled", rate: 1},
+		{name: "openai model rate and separate image rate", openAI: true, independent: true, rate: 1.5, modelRate: 0.6, multiTurn: true},
+		{name: "openai model rate on all tokens", openAI: true, modelRate: 0.6},
+		{name: "gemini model rate plus peak and separate image rate", independent: true, rate: 1.5, modelRate: 0.6, peak: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			platform := PlatformGemini
@@ -35,6 +38,9 @@ func TestRecordUsageIndependentImageTokenRate(t *testing.T) {
 				RateMultiplier:       0.4,
 				ImageRateIndependent: tc.independent,
 				ImageRateMultiplier:  tc.rate,
+			}
+			if tc.modelRate > 0 {
+				group.ModelPricing = []ChannelModelPricing{{Models: []string{model}, GroupRateMultiplier: &tc.modelRate}}
 			}
 			if tc.peak {
 				group.SubscriptionType = SubscriptionTypeSubscription
@@ -89,6 +95,9 @@ func TestRecordUsageIndependentImageTokenRate(t *testing.T) {
 			textCost := 50*5e-6 + 20*12e-6 + 10*2e-6
 			imageCost := imageInput + 500*30e-6
 			textRate := 0.4
+			if tc.modelRate > 0 {
+				textRate = tc.modelRate
+			}
 			if tc.peak {
 				textRate *= 2
 			}

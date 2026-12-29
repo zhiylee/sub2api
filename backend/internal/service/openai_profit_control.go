@@ -151,9 +151,15 @@ func WithOpenAIProfitControlSuppressed(ctx context.Context) context.Context {
 // 连接从未装门时才回退入口分组。抑制标记下只刷新 pricingAt。
 func (s *OpenAIGatewayService) WithOpenAITurnPricingContext(ctx context.Context, groupID *int64) (context.Context, time.Time) {
 	pricingAt := timezone.Now()
+	return s.WithOpenAITurnPricingAt(ctx, groupID, pricingAt), pricingAt
+}
+
+// WithOpenAITurnPricingAt rechecks the selected group using the original turn's
+// pricing instant, even when an account switch crosses a peak boundary.
+func (s *OpenAIGatewayService) WithOpenAITurnPricingAt(ctx context.Context, groupID *int64, pricingAt time.Time) context.Context {
 	ctx = context.WithValue(ctx, openAIPricingAtCtxKey{}, pricingAt)
 	if _, suppressed := ctx.Value(openAIProfitControlSuppressCtxKey{}).(struct{}); suppressed {
-		return ctx, pricingAt
+		return ctx
 	}
 	if existing, ok := ctx.Value(openAIProfitControlGateCtxKey{}).(*openAIProfitControlGate); ok && existing != nil {
 		gid := existing.groupID
@@ -164,12 +170,12 @@ func (s *OpenAIGatewayService) WithOpenAITurnPricingContext(ctx context.Context,
 		// 分组已关门（或配置读取失败 fail-open）：清除旧 turn 的门，后续 turn
 		// 按无门放行，与 HTTP 路径的开关语义一致。
 		if existing, ok := ctx.Value(openAIProfitControlGateCtxKey{}).(*openAIProfitControlGate); ok && existing != nil {
-			return context.WithValue(ctx, openAIProfitControlGateCtxKey{}, (*openAIProfitControlGate)(nil)), pricingAt
+			return context.WithValue(ctx, openAIProfitControlGateCtxKey{}, (*openAIProfitControlGate)(nil))
 		}
-		return ctx, pricingAt
+		return ctx
 	}
 	openAIProfitControlObserverInstance.recordInstall(gate.groupID, gate.platform, gate.threshold)
-	return context.WithValue(ctx, openAIProfitControlGateCtxKey{}, gate), pricingAt
+	return context.WithValue(ctx, openAIProfitControlGateCtxKey{}, gate)
 }
 
 // openAIPricingAtFromContext 返回请求级定价时刻；未装配（内部调用、非文本
@@ -245,19 +251,15 @@ func (s *OpenAIGatewayService) resolveOpenAIProfitControlGate(ctx context.Contex
 	if !ok {
 		pricingAt = timezone.Now()
 	}
-	// D 与计费完全同源（RecordUsage 组合）：计费永远按 apiKey 自身分组
-	//（composite 请求即父分组）的"用户覆盖 ?? 分组默认 × 高峰因子"计算，
+	// D 与计费完全同源（RecordUsage 组合）：计费按 apiKey 自身分组
+	//（composite 请求即父分组）的用户、模型或分组倍率叠加高峰因子，
 	// 因此优先取认证中间件放入 ctx 的分组；ctx 中无有效分组（内部调用）时
 	// 退回调度分组组合，直连 openai 分组场景两者等价。
 	billingGroup := group
 	if ctxGroup, ok := ctx.Value(ctxkey.Group).(*Group); ok && IsGroupContextValid(ctxGroup) {
 		billingGroup = ctxGroup
 	}
-	downstream := billingGroup.RateMultiplier
-	if userID, _ := ctx.Value(ctxkey.UserID).(int64); userID > 0 {
-		downstream = s.ResolveUserGroupRateMultiplier(ctx, userID, billingGroup.ID, billingGroup.RateMultiplier)
-	}
-	downstream *= billingGroup.PeakMultiplierAt(pricingAt)
+	downstream := profitControlBillingRate(ctx, billingGroup, pricingAt, s.groupRateResolver(), s.resolver, s.channelService)
 
 	deduction := group.ProfitMinMargin + group.ProfitSafetyBuffer
 	threshold := clampProfitControlThreshold(downstream * (1 - deduction))

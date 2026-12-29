@@ -5,8 +5,10 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -484,4 +486,116 @@ func TestOpenAIAccountFreeFastOnlyDiscountsEligibleTurns(t *testing.T) {
 	require.True(t, resultBillsOpenAIFastAtStandard(result, "priority", free))
 	require.Empty(t, resolveTurnBillingServiceTier(result.TurnUsages[0], "", free))
 	require.Equal(t, "priority", resolveTurnBillingServiceTier(result.TurnUsages[1], "", free))
+}
+
+func TestOpenAIVideoReservationUsesPaidAccountTiers(t *testing.T) {
+	s := &OpenAIGatewayService{cfg: &config.Config{}}
+	s.cfg.Gateway.CodexVideoReadBridgeEnabled = true
+	account := newOAuthVideoAccount(1, map[string]any{OpenAIForceFastExtraKey: true})
+	account.Credentials["plan_type"] = "pro"
+	tiers := func() []string {
+		return s.videoReservationTiers(t.Context(), &APIKey{}, "gpt-6.2-sol", "", []Account{*account})
+	}
+	require.Equal(t, []string{OpenAIFastTierPriority}, tiers())
+	account.Extra[OpenAIForceUltrafastExtraKey] = true
+	require.Equal(t, []string{OpenAIFastTierUltrafast}, tiers())
+	account.Extra[OpenAIFreeUltrafastExtraKey] = true
+	require.Equal(t, []string{""}, tiers())
+}
+
+func TestOpenAIVideoReservationMatchesOutboundPolicy(t *testing.T) {
+	const model = "gpt-6.2-astra"
+	const standard = (100 + 10 + 110 + 10) * 0.001 // Turn two replays the first output.
+	for _, tc := range []struct {
+		name, match, action string
+		extra               map[string]any
+		requested, outbound string
+		forceGroup          bool
+		multiplier          float64
+	}{
+		{name: "catalog grant", extra: map[string]any{OpenAIForceUltrafastExtraKey: true},
+			match: "ultrafast", action: "pass", outbound: "ultrafast", multiplier: 3},
+		{name: "free Ultra becomes paid Fast", extra: map[string]any{OpenAIForceUltrafastExtraKey: true, OpenAIFreeUltrafastExtraKey: true},
+			match: "ultrafast", action: "force_priority", outbound: "priority", multiplier: 2},
+		{name: "filtered group tier stays removed", forceGroup: true,
+			match: "ultrafast", action: "filter", multiplier: 1},
+		{name: "force missing tier", match: "missing", action: "force_priority", outbound: "priority", multiplier: 2},
+		{name: "client tier is free", extra: map[string]any{OpenAIFreeUltrafastExtraKey: true},
+			match: "ultrafast", action: "pass", requested: "ultrafast", outbound: "ultrafast", multiplier: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newOpenAIGatewayServiceWithSettings(t, &OpenAIFastPolicySettings{Rules: []OpenAIFastPolicyRule{{
+				Scope: BetaPolicyScopeOAuth, ServiceTier: tc.match, Action: tc.action,
+			}}})
+			s.cfg = &config.Config{}
+			s.cfg.Gateway.CodexVideoReadBridgeEnabled = true
+			s.billingService = NewBillingService(s.cfg, nil)
+			s.resolver = NewModelPricingResolver(nil, s.billingService)
+			group := &Group{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true,
+				RateMultiplier: 1, ForceOpenAIUltrafast: tc.forceGroup,
+				ModelPricing: []ChannelModelPricing{{
+					Models: []string{model}, InputPrice: new(0.001), OutputPrice: new(0.001),
+					FastMultiplier: new(2.0), UltrafastMultiplier: new(3.0),
+				}},
+			}
+			key := &APIKey{Group: group, GroupID: &group.ID, User: &User{ID: 1}}
+			ctx := context.WithValue(t.Context(), ctxkey.Group, group)
+			account := newOAuthVideoAccount(1, maps.Clone(tc.extra))
+			account.Credentials["plan_type"] = "enterprise"
+			account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{
+				model: {ID: model, CodexToolCapabilities: map[string]json.RawMessage{"service_tiers": json.RawMessage(`[{"id":"ultrafast"}]`)}},
+			}})
+			candidate := *account
+			candidate.Extra = maps.Clone(tc.extra)
+			grants := account.GPT62UltrafastCatalogGrants()
+			require.NotNil(t, grants)
+			candidate.SetUpstreamModelMetadataSnapshot(*grants)
+			s.schedulerSnapshot = NewSchedulerSnapshotService(&openAISnapshotCacheStub{snapshotAccounts: []*Account{&candidate}}, nil, nil, nil, s.cfg)
+			req := InflightEstimateRequest{Model: model, BodyBytes: 400, MaxTokens: 10, Turns: 2, ServiceTier: tc.requested}
+			amount, ok := s.EstimateInflightReservation(ctx, key, req)
+			require.True(t, ok)
+			require.InDelta(t, standard*tc.multiplier, amount, 1e-9)
+
+			body := map[string]any{"model": model, "input": "hello"}
+			if tc.requested != "" {
+				body["service_tier"] = tc.requested
+			}
+			input, err := json.Marshal(body)
+			require.NoError(t, err)
+			c := adaptiveProtocolTestContext("/v1/responses", input)
+			out, _, _, _, err := s.prepareOpenAIVideoTurnPayload(ctx, c, account, input, model, model, model, false)
+			require.NoError(t, err)
+			require.Equal(t, tc.outbound, gjson.GetBytes(out, "service_tier").Str)
+		})
+	}
+}
+
+func TestOpenAIVideoReservationUsesHighestConfiguredPrice(t *testing.T) {
+	const model = "gpt-6.2-sol"
+	cfg := &config.Config{}
+	cfg.Gateway.CodexVideoReadBridgeEnabled = true
+	s := &OpenAIGatewayService{cfg: cfg, billingService: NewBillingService(cfg, nil)}
+	s.resolver = NewModelPricingResolver(nil, s.billingService)
+	ultra := newOAuthVideoAccount(1, map[string]any{OpenAIForceUltrafastExtraKey: true})
+	ultra.Credentials["plan_type"] = "pro"
+	fast := newOAuthVideoAccount(2, map[string]any{OpenAIForceFastExtraKey: true})
+	group := &Group{ID: 1, Platform: PlatformOpenAI, RateMultiplier: 1, ModelPricing: []ChannelModelPricing{{
+		Models: []string{model}, InputPrice: new(0.001), OutputPrice: new(0.001),
+		FastMultiplier: new(4.0), UltrafastMultiplier: new(2.0),
+	}}}
+	key := &APIKey{Group: group, GroupID: &group.ID, User: &User{ID: 1}}
+	req := InflightEstimateRequest{Model: model, BodyBytes: 400, MaxTokens: 10, Turns: 2}
+	for _, accounts := range [][]Account{{*ultra, *fast}, {*fast, *ultra}} {
+		s.accountRepo = schedulerTestOpenAIAccountRepo{accounts: accounts}
+		amount, ok := s.EstimateInflightReservation(t.Context(), key, req)
+		require.True(t, ok)
+		require.InDelta(t, (100+10+110+10)*0.001*4, amount, 1e-9)
+	}
+
+	now := time.Now()
+	setAccountModelRateLimitSnapshot(fast, model, now.Add(time.Hour), "rate_limited", now)
+	s.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{*fast, *ultra}}
+	amount, ok := s.EstimateInflightReservation(t.Context(), key, req)
+	require.True(t, ok)
+	require.InDelta(t, (100+10+110+10)*0.001*2, amount, 1e-9)
 }

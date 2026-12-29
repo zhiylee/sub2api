@@ -329,6 +329,73 @@ func TestBuildSchedulerMetadataAccount_KeepsOpenAIWSFlags(t *testing.T) {
 	require.Nil(t, got.Extra["unused_large_field"])
 }
 
+func TestSchedulerMetadataPayload_ProjectsGPT62UltrafastCatalogGrants(t *testing.T) {
+	const (
+		sol          = "gpt-6.2-sol"
+		astra        = "gpt-6.2-astra"
+		priorityOnly = `[{"id":"priority"}]`
+		withGrant    = `[{"id":"priority"},{"id":"ultrafast","description":"workspace grant"}]`
+	)
+	for _, tc := range []struct {
+		name, solTiers, astraTiers string
+		wantModels                 []string
+	}{
+		{"Sol only", withGrant, priorityOnly, []string{sol}},
+		{"Astra only", priorityOnly, withGrant, []string{astra}},
+		{"both", withGrant, withGrant, []string{sol, astra}},
+		{"no GPT-6.2 grant", priorityOnly, priorityOnly, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := service.Account{
+				Platform:    service.PlatformOpenAI,
+				Type:        service.AccountTypeOAuth,
+				Credentials: map[string]any{"plan_type": "enterprise"},
+			}
+			snapshot := service.UpstreamModelMetadataSnapshot{Models: make(map[string]service.UpstreamModelMetadata)}
+			for model, tiers := range map[string]string{sol: tc.solTiers, astra: tc.astraTiers, "gpt-6-astra": withGrant} {
+				snapshot.Models[model] = service.UpstreamModelMetadata{
+					ID:            model,
+					Description:   strings.Repeat("Full catalog description. ", 128),
+					ContextWindow: 500_000,
+					CodexToolCapabilities: map[string]json.RawMessage{
+						"service_tiers":        json.RawMessage(tiers),
+						"supports_search_tool": json.RawMessage("true"),
+					},
+				}
+			}
+			account.SetUpstreamModelMetadataSnapshot(snapshot)
+
+			fullPayload, metaPayload, err := marshalSchedulerCacheAccount(account)
+			require.NoError(t, err)
+			full, err := decodeCachedAccount(fullPayload)
+			require.NoError(t, err)
+			original, err := json.Marshal(snapshot)
+			require.NoError(t, err)
+			restored, err := json.Marshal(full.GetUpstreamModelMetadataSnapshot())
+			require.NoError(t, err)
+			require.JSONEq(t, string(original), string(restored))
+
+			meta, err := decodeCachedAccount(metaPayload)
+			require.NoError(t, err)
+			if len(tc.wantModels) == 0 {
+				require.NotContains(t, meta.Extra, service.UpstreamModelMetadataExtraKey)
+				return
+			}
+			projected := meta.GetUpstreamModelMetadataSnapshot()
+			require.NotNil(t, projected)
+			require.Len(t, projected.Models, len(tc.wantModels))
+			for _, model := range tc.wantModels {
+				require.Equal(t, service.UpstreamModelMetadata{
+					ID: model,
+					CodexToolCapabilities: map[string]json.RawMessage{
+						"service_tiers": json.RawMessage(`[{"id":"ultrafast"}]`),
+					},
+				}, projected.Models[model])
+			}
+		})
+	}
+}
+
 func TestBuildSchedulerMetadataAccount_KeepsGrokMediaEligibility(t *testing.T) {
 	t.Run("explicit override", func(t *testing.T) {
 		account := service.Account{

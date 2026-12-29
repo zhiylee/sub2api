@@ -142,6 +142,36 @@ func TestInflightEstimate_GroupPerRequestPricing(t *testing.T) {
 	require.InDelta(t, (1000*in+500*out)*2, est, 1e-12)
 }
 
+func TestInflightEstimate_CompositeCandidatesUseRequestedModelRate(t *testing.T) {
+	const alias = "public-model"
+	groupID := int64(21)
+	ch := Channel{
+		ID: 1, Status: StatusActive, GroupIDs: []int64{groupID},
+		ModelMapping: map[string]map[string]string{
+			PlatformAnthropic: {alias: "anthropic-mapped"},
+			PlatformOpenAI:    {alias: "openai-mapped"},
+		},
+	}
+	cs := newTestChannelService(makeStandardRepo(ch, map[int64]string{groupID: PlatformComposite}))
+	svc := newInflightEstimateGateway(t, cs)
+	group := &Group{ID: groupID, Platform: PlatformComposite, RateMultiplier: 1, ModelPricing: []ChannelModelPricing{
+		{Models: []string{alias}, GroupRateMultiplier: floatPtr(0.5)},
+		{Models: []string{"anthropic-mapped"}, InputPrice: floatPtr(4e-6)},
+		{Models: []string{"openai-mapped"}, InputPrice: floatPtr(2e-6)},
+	}}
+	key := &APIKey{Group: group, GroupID: &groupID, User: &User{ID: 1}}
+	req := InflightEstimateRequest{Model: alias, BodyBytes: 4000, MaxTokens: 1}
+	ctx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformAnthropic, PlatformOpenAI})
+	amount, priced := svc.EstimateInflightReservation(ctx, key, req)
+	require.True(t, priced)
+	require.InDelta(t, 1000*4e-6*0.5, amount, 1e-12)
+
+	ctx = WithCompositePoolDeniedPlatforms(ctx, []string{PlatformAnthropic})
+	amount, priced = svc.EstimateInflightReservation(ctx, key, req)
+	require.True(t, priced)
+	require.InDelta(t, 1000*2e-6*0.5, amount, 1e-12)
+}
+
 func TestInflightEstimate_UnpricedIsReportedAndNonMeteredIsNot(t *testing.T) {
 	svc := newInflightEstimateGateway(t, nil)
 	apiKey := &APIKey{User: &User{ID: 1}}
