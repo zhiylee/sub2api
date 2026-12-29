@@ -646,17 +646,46 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it('至少保留一个端点能力', async () => {
-    const wrapper = mountModal({
-      selectedPlatforms: ['openai'],
-      selectedTypes: ['apikey']
+  it('批量修改 Alpha Search 时不覆盖其他端点能力', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    const search = wrapper.get<HTMLInputElement>('[data-testid="bulk-edit-openai-endpoint-capability-alpha_search"]')
+    expect(search.element.disabled).toBe(true)
+    await wrapper.get('#bulk-edit-openai-alpha-search-enabled').setValue(true)
+    await search.setValue(false)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_alpha_search_mode: 'disabled' }
     })
+  })
+
+  it('批量设置只接收搜索时显式关闭其他端点能力', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-chat_completions"]').setValue(false)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').setValue(false)
+    await wrapper.get('#bulk-edit-openai-alpha-search-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
 
-    expect((wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').element as HTMLInputElement).checked)
-      .toBe(true)
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      credentials: { openai_capabilities: { chat_completions: false, embeddings: false, seedance: false } },
+      extra: { openai_alpha_search_mode: 'auto', openai_responses_mode: null }
+    })
+  })
+
+  it('批量显式关闭全部端点时阻止保存', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-chat_completions"]').setValue(false)
+    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').setValue(false)
+    await wrapper.get('#bulk-edit-openai-alpha-search-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-alpha_search"]').setValue(false)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+
+    expect(showError).toHaveBeenCalledWith('admin.openAIAlphaSearch.endpointRequired')
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
   })
 
   it('关闭弹窗后重置新增设置的启用状态和值', async () => {

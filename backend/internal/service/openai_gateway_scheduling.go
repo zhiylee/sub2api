@@ -542,6 +542,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 			return "video_read_spark_unsupported"
 		}
 	}
+	if !matchesOpenAIAlphaSearchProbeTier(ctx, account, requiredCapability) {
+		return "alpha_search_unconfirmed"
+	}
 	if requireCompact && openAICompactSupportTier(account) == 0 {
 		return "compact_unsupported"
 	}

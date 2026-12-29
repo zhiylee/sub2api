@@ -225,6 +225,26 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('defaults Alpha Search on for new OpenAI API Key accounts and saves opt-out', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.find('[data-testid="openai-endpoint-capability-alpha_search"]').exists()).toBe(false)
+    await selectButtonByText(wrapper, 'API Key')
+    const search = wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-alpha_search"]')
+    expect(search.element.checked).toBe(true)
+    expect(wrapper.find('[data-testid="openai-alpha-search-probe"]').exists()).toBe(false)
+    await search.setValue(false)
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('OpenAI account')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock).toHaveBeenCalledWith(expect.objectContaining({
+      extra: expect.objectContaining({ openai_alpha_search_mode: 'disabled' })
+    }))
+    wrapper.unmount()
+  })
+
   it('fills the name and notes from the unsaved API key and its adaptive Chat URL', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'Kimi')

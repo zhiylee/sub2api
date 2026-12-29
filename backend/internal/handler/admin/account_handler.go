@@ -1106,6 +1106,7 @@ func (h *AccountHandler) Create(c *gin.Context) {
 	// OpenAI APIKey 账号创建后异步探测上游 /v1/responses 能力。
 	// 探测失败不影响账号创建响应。
 	h.scheduleOpenAIResponsesProbe(createdAccount)
+	h.scheduleOpenAIAlphaSearchProbe(createdAccount)
 	h.scheduleGrokImportProbe(createdAccount)
 	response.Success(c, result.Data)
 }
@@ -1226,6 +1227,7 @@ func (h *AccountHandler) Update(c *gin.Context) {
 	if len(req.Credentials) > 0 {
 		h.scheduleOpenAIResponsesProbe(account)
 	}
+	h.scheduleOpenAIAlphaSearchProbe(account)
 
 	response.Success(c, h.buildAccountResponseWithRuntime(c.Request.Context(), account))
 }
@@ -1311,6 +1313,10 @@ func (h *AccountHandler) Test(c *gin.Context) {
 	var req TestAccountRequest
 	// Allow empty body, model_id is optional
 	_ = c.ShouldBindJSON(&req)
+	if req.Mode == service.AccountTestModeAlphaSearch {
+		h.accountTestService.TestOpenAIAlphaSearch(c, accountID, req.ModelID)
+		return
+	}
 
 	opts := service.AccountTestOptions{
 		ImageDataURL: req.ImageDataURL,
@@ -2190,6 +2196,7 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 			}
 			// OpenAI APIKey 账号异步探测 /v1/responses 能力。
 			h.scheduleOpenAIResponsesProbe(account)
+			h.scheduleOpenAIAlphaSearchProbe(account)
 			h.scheduleGrokImportProbe(account)
 			success++
 			results = append(results, gin.H{
@@ -2406,6 +2413,8 @@ func (h *AccountHandler) BulkUpdate(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+
+	h.scheduleBulkOpenAIAlphaSearchProbes(c.Request.Context(), req, result.SuccessIDs)
 
 	response.Success(c, result)
 }
