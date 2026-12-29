@@ -25,6 +25,12 @@ class DownstreamReleaseTest(unittest.TestCase):
         for name in ('.goreleaser.yaml', '.goreleaser.simple.yaml'):
             shutil.copyfile(ROOT / name, name)
 
+    def test_candidate_requires_matching_branch_and_revision(self):
+        branch = 'release/0.2.30'
+        self.assertTrue(downstream_release.is_candidate(branch, '0.2.30-zy.10'))
+        for version in ('0.2.30', '0.2.30-zy.01', '0.2.29-zy.5'):
+            self.assertFalse(downstream_release.is_candidate(branch, version))
+
     def test_only_stable_zy_revisions_are_promoted(self):
         for version in ('0.2.21-zy.1', '0.2.21-zy.10', '0.2.21', '0.2.22-rc.1', '0.2.21-zy.01'):
             with self.subTest(version=version), patch.dict(os.environ, {'RELEASE_VERSION': version}):

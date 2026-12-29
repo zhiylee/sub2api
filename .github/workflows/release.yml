@@ -39,6 +39,9 @@ env:
 
 jobs:
   prepare:
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
@@ -49,6 +52,8 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       simple: ${{ steps.plan.outputs.simple }}
       dry_run: ${{ steps.plan.outputs.dry_run }}
+      ci_run: ${{ steps.checks.outputs.ci_run }}
+      downstream: ${{ steps.checks.outputs.downstream }}
     steps:
       - name: Checkout workflow tooling
         uses: actions/checkout@v6
@@ -59,7 +64,7 @@ jobs:
       - name: Checkout selected application source
         uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
@@ -78,12 +83,20 @@ jobs:
           # manual re-release of an older tag may bypass this.
           if [[ "$ALLOW_VERSION_MISMATCH" == true ]]; then args+=(--allow-version-mismatch); fi
           python "$RUNNER_TEMP/release-tools/release_matrix.py" plan "${args[@]}"
+      - name: Check downstream branch CI and locate candidate archives
+        id: checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.plan.outputs.sha }}
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+        run: python "$RUNNER_TEMP/release-tools/downstream_checks.py"
       - uses: actions/upload-artifact@v7
         with:
           name: release-tooling
           path: ${{ runner.temp }}/release-tools/
           retention-days: 1
       - uses: actions/upload-artifact@v7
+        if: steps.checks.outputs.ci_run == ''
         with:
           name: version-file
           path: backend/cmd/server/VERSION
@@ -91,6 +104,7 @@ jobs:
 
   build-frontend:
     needs: prepare
+    if: needs.prepare.outputs.ci_run == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -116,93 +130,23 @@ jobs:
 
   build-binaries:
     needs: [prepare, build-frontend]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    env:
-      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-      RELEASE_DATE: ${{ needs.prepare.outputs.date }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-tooling
-          path: ${{ runner.temp }}/release-tools/
-      - uses: actions/download-artifact@v8
-        with:
-          name: version-file
-          path: backend/cmd/server/
-      - uses: actions/download-artifact@v8
-        with:
-          name: frontend-dist
-          path: backend/internal/web/dist/
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: backend/go.mod
-          check-latest: false
-          cache: false
-      - name: Verify Go version
-        run: go version | grep -q 'go1.27.5'
-      - name: Restore target-specific Go cache
-        id: go-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: release-go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.goos }}-${{ matrix.goarch }}-${{ hashFiles('backend/go.mod', 'backend/go.sum') }}-${{ needs.prepare.outputs.sha }}
-          restore-keys: |
-            release-go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.goos }}-${{ matrix.goarch }}-${{ hashFiles('backend/go.mod', 'backend/go.sum') }}-
-            release-go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.goos }}-${{ matrix.goarch }}-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -r "$RUNNER_TEMP/release-tools/requirements-release.txt"
-      - name: Select one GoReleaser target
-        env:
-          TARGET_OS: ${{ matrix.goos }}
-          TARGET_ARCH: ${{ matrix.goarch }}
-        run: python "$RUNNER_TEMP/release-tools/release_matrix.py" config build --goos "$TARGET_OS" --goarch "$TARGET_ARCH" --output "$RUNNER_TEMP/goreleaser.matrix.yaml"
-      - name: Build and archive without publishing
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          version: '~> v2'
-          args: release --snapshot --clean --skip=validate,publish,docker,announce --config=${{ runner.temp }}/goreleaser.matrix.yaml
-        env:
-          GITHUB_REPO_OWNER: ${{ github.repository_owner }}
-          GITHUB_REPO_OWNER_LOWER: ${{ needs.prepare.outputs.owner_lower }}
-          GITHUB_REPO_NAME: ${{ github.event.repository.name }}
-          DOCKERHUB_USERNAME: skip
-          TAG_MESSAGE: ''
-      - name: Verify and collect the target archive
-        env:
-          TARGET_OS: ${{ matrix.goos }}
-          TARGET_ARCH: ${{ matrix.goarch }}
-          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
-        run: python "$RUNNER_TEMP/release-tools/release_matrix.py" collect --version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --goos "$TARGET_OS" --goarch "$TARGET_ARCH" --output matrix-output
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-binary-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: matrix-output/
-          if-no-files-found: error
-          retention-days: 1
-      - name: Save updated target cache
-        if: ${{ steps.go-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+    uses: ./.github/workflows/release-binaries.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+      version: ${{ needs.prepare.outputs.version }}
+      date: ${{ needs.prepare.outputs.date }}
+      matrix: ${{ needs.prepare.outputs.matrix }}
+      owner_lower: ${{ needs.prepare.outputs.owner_lower }}
 
   release:
     needs: [prepare, build-binaries]
+    # A validated CI run intentionally skips both local build jobs.
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.prepare.outputs.ci_run != '' || needs.build-binaries.result == 'success')
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       packages: write
     env:
@@ -222,6 +166,8 @@ jobs:
           path: ${{ runner.temp }}/release-tools/
       - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.ci_run || github.run_id }}
           pattern: release-binary-*
           path: release-input
           merge-multiple: true
@@ -231,6 +177,9 @@ jobs:
       - run: python -m pip install -r "$RUNNER_TEMP/release-tools/requirements-release.txt"
       - name: Verify complete matrix and prepare Docker contexts
         run: |
+          if [[ "$DRY_RUN" != true ]]; then
+            test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" = "$RELEASE_SHA"
+          fi
           args=(--version "$RELEASE_VERSION" --sha "$RELEASE_SHA" --input release-input --output .release-context)
           if [[ "$SIMPLE_RELEASE" == true ]]; then args+=(--simple); fi
           python "$RUNNER_TEMP/release-tools/release_matrix.py" contexts "${args[@]}"
@@ -289,6 +238,11 @@ jobs:
           GITHUB_REPO_NAME: ${{ github.event.repository.name }}
           GITHUB_REPO_OWNER_LOWER: ${{ needs.prepare.outputs.owner_lower }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME || 'skip' }}
+      - name: Verify published downstream archives and images
+        if: env.DRY_RUN != 'true' && needs.prepare.outputs.downstream == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$RUNNER_TEMP/release-tools/verify-downstream.sh"
       - name: Upload dry-run checksums and metadata
         if: ${{ env.DRY_RUN == 'true' }}
         uses: actions/upload-artifact@v7
