@@ -3215,6 +3215,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, reqModel, cyberBlockKey)
 		return
 	}
+	if h.gatewayService.ShouldRejectCodexPrewarm(c, firstMessage) {
+		reqLog.Info("openai.websocket_codex_prewarm_rejected")
+		service.WriteCodexPrewarmRejection(ctx, wsConn, requestLog)
+		closeOpenAIClientWS(wsConn, coderws.StatusNormalClosure, "Prewarming is not supported.")
+		return
+	}
 	cyberBlockedThisConn := false
 	cyberBlockPendingAfterFailover := false
 	var cyberTurnBodiesMu sync.Mutex

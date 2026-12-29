@@ -1517,6 +1517,27 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(payload.grok_cross_client_model_map_enabled).toBe(false);
   });
 
+  it.each([
+    { settings: {}, enabled: false },
+    { settings: { reject_codex_prewarm: true }, enabled: true },
+  ])("loads site-wide Codex prewarm rejection as $enabled and saves the change", async ({ settings, enabled }) => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, ...settings });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const toggle = wrapper.get<HTMLInputElement>("#reject-codex-prewarm");
+    expect(toggle.element.checked).toBe(enabled);
+
+    await toggle.setValue(!enabled);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ reject_codex_prewarm: !enabled }),
+    );
+  });
+
   it("loads and saves the OpenAI Responses first-token metric mode", async () => {
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,

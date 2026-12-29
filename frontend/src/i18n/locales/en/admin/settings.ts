@@ -558,6 +558,8 @@ export default {
         grokBaseURLModeUSEast1: 'Regional API (us-east-1)',
         grokBaseURLModeUSWest2: 'Regional API (us-west-2)',
         grokBaseURLModeEUWest1: 'Regional API (eu-west-1)',
+        rejectCodexPrewarm: 'Reject Codex prewarm requests site-wide',
+        rejectCodexPrewarmHint: 'By default, the gateway forwards prewarm requests that Codex sends in the first WebSocket frame. Rejecting them site-wide may slightly delay the first response. Subsequent turns can still use incremental WebSocket requests.',
         openaiTTFTMode: 'OpenAI Responses first-token metric',
         openaiTTFTModeSemantic: 'Legacy-compatible (semantic event)',
         openaiTTFTModeVisible: 'Actual visible output',

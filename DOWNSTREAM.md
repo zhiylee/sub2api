@@ -42,6 +42,7 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.30..release/
 | BILL-003 | OpenAI 按模型补贴缓存 | [分项补贴、缺失分项保底与上游成本](backend/dev-docs/openai-cache-subsidy.md)，含迁移 254 | `a39236f8e`、`58b0917bf`、`a43dfb656` |
 | FAST-001 | 账号级强制与免费 Fast / Ultra Fast | 保留档位优先级、优惠明细和 `253_usage_log_actual_cost_before_discount.sql` | `a62901bf1`、`cc124fcb8`、`60c5706fa`、`ee385c7da` |
 | CTX-001 | Codex Desktop Page、浏览器上下文和 HTTP 桥接 | 共用官方上下文解析，在 WS 转 HTTP 每轮重放时接入 | `4f1a5c9e4` |
+| WS-001 | 全站拒绝 Codex WebSocket 首帧预热 | 默认透传。同步时核对网关转发设置、WS 准入和回退，官方支持等价策略后迁移配置并退役 | `Downstream-Patch: WS-001` |
 | CI-001 | 固定版本 hotfix 镜像及产物版本验证 | 保留回归与 lint 修复，正式发布仅构建 Linux amd64 和 arm64 | `9dff8dd78`、`d04bf827d`、`70484ffdc` |
 | CI-002 | [二开发版流程](.github/release-tools/README.md) | 分支并行测试与构建，正式 tag 复用同一提交的安装包，核验发布结果 | `Downstream-Patch: CI-002` |
 | TEST-001 | Fast、Ultra Fast 与缓存写入回归 | 随 FAST-001 迁移，覆盖账号档位优先级、GPT-6.2 套餐资格和 30m / 12h 用量 | 同 FAST-001 |
@@ -65,6 +66,19 @@ GPT-6.2 / 6.3 的 Codex OAuth 前缀由 `applyCacheableCodexDefault` 和官方 t
 HTTP Responses 与 WS 转 HTTP 每轮重放共用 `backend/internal/pkg/codexcontext` 中的官方预筛选和归一化。
 官方支持的 Page、`agent.browser_tabs` 和其他 `agent.*` 上下文沿用各自的文本校验和格式。
 带真实 `call_id` 的工具输出继续走官方工具输出校验。
+
+WS-001 在「系统设置 → 网关转发」提供「全站拒绝 Codex 预热」开关。
+全局设置 `reject_codex_prewarm` 默认关闭，未配置时透传。保存后当前进程刷新转发设置，
+其他实例按现有 60 秒缓存周期更新。已建立的连接继续按原有流程处理。
+开启后，网关检查每条新连接的首帧。仅当帧类型为 `response.create`、`generate` 为布尔值 `false`、
+Codex 元数据中 `request_kind=prewarm` 且没有前序响应 ID 时，网关才拒绝预热。
+请求类型优先取帧内元数据，缺失时取握手头。
+网关返回 `unsupported_parameter` 错误帧并正常关闭连接，不占用模型请求并发或预留余额。
+该策略独立于网关主动预热配置 `gateway.openai_ws.prewarm_generate_enabled`。
+
+启用后重新打开空闲会话，确认日志出现 `openai.websocket_codex_prewarm_rejected` 且该预热没有用量。
+用同一会话连续发送两条消息，检查首轮是否携带完整上下文、第二轮能否引用上游响应 ID。
+客户端回退重连可能增加首轮等待时间。若客户端无法回退，关闭开关后重连即可恢复透传。
 
 MON-001 和 USAGE-001 共用 `backend/internal/pkg/systemusage` 的系统用户清单。
 `SUB2API_SYSTEM_USER_IDS` 支持逗号分隔的用户 ID，默认使用 `1`，显式传空值时清单为空。
