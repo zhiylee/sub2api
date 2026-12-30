@@ -15,12 +15,15 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	openaiwsv2 "github.com/Wei-Shaw/sub2api/internal/service/openai_ws_v2"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
 type openAIWSClientFrameConn struct {
+	// Only the client read loop accesses this, from ReadFrame through the policy filter.
+	lastRead             usagetiming.WSRead
 	requestLog           *OpenAIWSRequestLog
 	conn                 *coderws.Conn
 	controlCtx           context.Context
@@ -673,7 +676,7 @@ func (c *openAIWSClientFrameConn) ReadFrame(ctx context.Context) (coderws.Messag
 	if c.controlCtx != nil {
 		controlCtx = c.controlCtx
 	}
-	msgType, payload, err := readOpenAIWSClientMessageWithTimeoutStart(
+	msgType, payload, read, err := readOpenAIWSClientMessageWithTimeoutStart(
 		controlCtx,
 		c.conn,
 		c.interTurnIdleTimeout,
@@ -682,6 +685,7 @@ func (c *openAIWSClientFrameConn) ReadFrame(ctx context.Context) (coderws.Messag
 		c.interTurnStarted,
 		func() bool { return c.waitingForNextTurn.Load() },
 	)
+	c.lastRead = read
 	return msgType, payload, err
 }
 
@@ -1081,7 +1085,6 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
 				return payload, nil, nil
 			}
-			receivedAt := time.Now()
 			// passthrough 原样转发 session.update 等所有客户端事件；任何帧内的重复
 			// 字段都会让网关（gjson 取首个、sjson 只改首个）与上游读到不同的值
 			// （GHSA-p3r4-jcm3-2hph），在读取任何字段之前拒绝。
@@ -1099,7 +1102,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					err := errors.New("overlapping response.create is not supported")
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 				}
-				metrics.session.next(receivedAt)
+				metrics.session.next(clientFrameConn.lastRead)
 				requestLog.begin(originalFrame, false)
 				defer func() {
 					if !acceptedTurn {

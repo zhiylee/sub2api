@@ -31,6 +31,7 @@ function table(data = [row], admin = true, locale = 'zh') {
       plugins: [createI18n({ legacy: false, locale, messages: { zh, en } })],
       stubs: {
         DataTable: {
+          inheritAttrs: false,
           props: ['data'],
           template: '<div v-for="row in data" :key="row.id"><slot name="cell-latency" :row="row" /></div>',
         },
@@ -141,6 +142,7 @@ describe('usage latency detail', () => {
     await click(trigger.element)
     expect(dialog()?.dataset.side).toBe('bottom')
     expect(dialog()?.textContent).toContain('Full message received')
+    expect(dialog()?.textContent).toContain('Upload time before the full message arrived is excluded.')
     expect(dialog()?.textContent).toContain('<1 ms')
     expect(dialog()?.textContent).toContain('—')
     expect(dialog()?.textContent).toContain('Client disconnected')
@@ -150,9 +152,46 @@ describe('usage latency detail', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('includes WS message receipt without assigning zero to an unmeasured connection', async () => {
+    const trigger = table([{
+      ...row, request_type: 'ws_v2', timing: { ...timing, upstream_acquire_ms: null },
+    }]).get(button)
+    await click(trigger.element)
+    const panel = dialog()!
+    for (const value of ['开始接收请求', '首个数据帧头', '解压后的整条消息', '54.00s', '20 MiB', '60.00s']) {
+      expect(panel.textContent).toContain(value)
+    }
+    const acquire = Array.from(panel.querySelectorAll('dt')).find(dt => dt.textContent?.includes('获取上游连接'))
+    expect(acquire?.nextElementSibling?.textContent).toContain('—')
+    expect(panel.textContent).not.toMatch(/本轮消息收齐|其他耗时|%/)
+  })
+
+  it('uses neutral ingress labels for bridged requests and includes a measured zero read time', async () => {
+    const trigger = table([{
+      ...row, openai_ws_mode: true,
+      timing: { ...timing, ingress_body_bytes: null, ingress_read_ms: 0, gateway_first_output_ms: 6000 },
+    }]).get(button)
+    await click(trigger.element)
+    expect(dialog()?.textContent).toContain('开始接收请求')
+    expect(dialog()?.textContent).toContain('HTTP 入站')
+    expect(dialog()?.textContent).toContain('<1 ms')
+    expect(dialog()?.textContent).toContain('85%')
+    expect(dialog()?.textContent).not.toContain('本轮消息收齐')
+  })
+
+  it('keeps the received size when the read duration is missing', async () => {
+    const trigger = table([{
+      ...row, request_type: 'ws_v2', timing: { ...timing, ingress_read_ms: null },
+    }], true, 'en').get(button)
+    await click(trigger.element)
+    expect(dialog()?.textContent).toContain('20 MiB')
+    expect(dialog()?.textContent).toContain('full decompressed message')
+    expect(dialog()?.textContent).not.toMatch(/Upload time|Other time|%/)
+  })
+
   it('does not infer missing durations or show an invalid breakdown for overlapping data', async () => {
     const trigger = table([{
-      ...row, request_type: 'ws_v2',
+      ...row,
       timing: { ...timing, stream_outcome: 3, gateway_first_output_ms: 50_000 },
     }]).get(button)
     await trigger.trigger('click')

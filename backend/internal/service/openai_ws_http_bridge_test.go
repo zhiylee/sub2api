@@ -1425,8 +1425,10 @@ func TestProxyOpenAIWSHTTPBridgeTurnDisconnectedBeforeOutputDoesNotFailOver(t *t
 			payload := []byte(`{"type":"response.create","model":"gpt-5","input":"hi"}`)
 			var writes [][]byte
 
+			now := time.Now()
+			timing := NewOpenAIWSUsageTiming(usagetiming.WSRead{StartedAt: now, CompletedAt: now, Bytes: len(payload)})
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
-				NewOpenAIWSUsageTiming(time.Now()).Context(context.Background()), c, account, "sk-test", payload, len(payload),
+				timing.Context(context.Background()), c, account, "sk-test", payload, len(payload),
 				"gpt-5", "", "", "", "", 1,
 				nil,
 				func(message []byte) error {

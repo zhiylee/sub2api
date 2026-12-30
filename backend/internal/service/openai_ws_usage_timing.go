@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"sync/atomic"
-	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 )
@@ -14,9 +13,9 @@ type OpenAIWSUsageTiming struct {
 	current atomic.Pointer[usagetiming.Tracker]
 }
 
-func NewOpenAIWSUsageTiming(start time.Time) *OpenAIWSUsageTiming {
+func NewOpenAIWSUsageTiming(read usagetiming.WSRead) *OpenAIWSUsageTiming {
 	t := &OpenAIWSUsageTiming{}
-	t.next(start)
+	t.next(read)
 	return t
 }
 
@@ -27,9 +26,9 @@ func (h *OpenAIWSIngressHooks) usageTiming() *OpenAIWSUsageTiming {
 	return h.UsageTiming
 }
 
-func (t *OpenAIWSUsageTiming) next(start time.Time) {
+func (t *OpenAIWSUsageTiming) next(read usagetiming.WSRead) {
 	if t != nil {
-		t.current.Store(usagetiming.NewWS(start))
+		t.current.Store(usagetiming.NewWS(read))
 	}
 }
 

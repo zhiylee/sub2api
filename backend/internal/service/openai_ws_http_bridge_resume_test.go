@@ -175,16 +175,14 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 		rec := httptest.NewRecorder()
 		ginCtx, _ := gin.CreateTestContext(rec)
 		ginCtx.Request = r.Clone(r.Context())
-		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		_, firstMessage, readErr := conn.Read(readCtx)
-		cancel()
+		_, firstMessage, read, readErr := ReadOpenAIWSClientMessage(r.Context(), conn, 3*time.Second, websocket.StatusPolicyViolation, "timeout")
 		if readErr != nil {
 			serverErrCh <- readErr
 			return
 		}
 		hooks := &OpenAIWSIngressHooks{
 			MaxReasoningEffort: "high",
-			UsageTiming:        NewOpenAIWSUsageTiming(time.Now()),
+			UsageTiming:        NewOpenAIWSUsageTiming(read),
 			AfterTurn: func(_ int, result *OpenAIForwardResult, err error) {
 				if result != nil && err == nil {
 					timings <- result.Timing
@@ -221,7 +219,8 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 	defer func() { _ = clientConn.CloseNow() }()
 
 	writeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	err = clientConn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-6.3-astra","input":[{"role":"user","content":"first"}]}`))
+	firstRequest := []byte(`{"type":"response.create","model":"gpt-6.3-astra","input":[{"role":"user","content":"first"}]}`)
+	err = clientConn.Write(writeCtx, websocket.MessageText, firstRequest)
 	cancel()
 	require.NoError(t, err)
 
@@ -232,7 +231,8 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 	require.Equal(t, "response.completed", gjson.GetBytes(completed, "type").String())
 
 	writeCtx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
-	err = clientConn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"disabled"},"previous_response_id":"resp_first","prompt_cache_key":"client-session","client_metadata":{"session_id":"client-session","thread_id":"client-thread"},"input":[{"type":"function_call_output","call_id":"call_1","output":"second"}]}`))
+	secondRequest := []byte(`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"disabled"},"previous_response_id":"resp_first","prompt_cache_key":"client-session","client_metadata":{"session_id":"client-session","thread_id":"client-thread"},"input":[{"type":"function_call_output","call_id":"call_1","output":"second"}]}`)
+	err = clientConn.Write(writeCtx, websocket.MessageText, secondRequest)
 	cancel()
 	require.NoError(t, err)
 
@@ -272,9 +272,11 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 	}
 	require.Len(t, upstream.bodies, 3)
 	require.Len(t, timings, 2)
-	for range 2 {
+	for _, original := range [][]byte{firstRequest, secondRequest} {
 		timing := <-timings
 		require.NotNil(t, timing)
+		require.Equal(t, new(int64(len(original))), timing.IngressBodyBytes, "measure the original WS message, never the expanded replay")
+		require.NotNil(t, timing.IngressReadMs)
 		require.NotNil(t, timing.GatewayFirstOutputMs, "completed response contains the first text")
 		require.Equal(t, usagetiming.Completed, *timing.StreamOutcome)
 	}

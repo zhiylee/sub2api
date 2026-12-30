@@ -9,7 +9,8 @@ import (
 )
 
 func TestOpenAIWSRelayUsageTimingRetainsTurnAcrossRetry(t *testing.T) {
-	session := NewOpenAIWSUsageTiming(time.Now().Add(-time.Hour))
+	start := time.Now().Add(-time.Hour)
+	session := NewOpenAIWSUsageTiming(usagetiming.WSRead{StartedAt: start, CompletedAt: start.Add(time.Second), Bytes: 256})
 	first := &openAIWSRelayTiming{session: session}
 	require.Nil(t, first.begin(false), "control frames are not model requests")
 	first.begin(true).WroteWS()
@@ -26,14 +27,17 @@ func TestOpenAIWSRelayUsageTimingRetainsTurnAcrossRetry(t *testing.T) {
 
 	// The final snapshot must refer to this dispatch even if admission has
 	// already moved the session to its next turn.
-	session.next(time.Now())
+	nextStart := time.Now()
+	session.next(usagetiming.WSRead{StartedAt: nextStart, CompletedAt: nextStart, Bytes: 1024})
 	completed := replay.snapshot("response.completed")
 	require.Equal(t, new(usagetiming.Completed), completed.StreamOutcome)
 	require.Equal(t, int16(2), *completed.UpstreamAttemptCount)
 	require.NotNil(t, completed.PriorAttemptsMs)
 	require.NotNil(t, completed.UpstreamFirstOutputMs)
 	require.GreaterOrEqual(t, *completed.GatewayFirstOutputMs, int(time.Hour.Milliseconds()))
-	require.Nil(t, session.tracker().Snapshot())
+	require.Equal(t, new(1000), completed.IngressReadMs)
+	require.Equal(t, new(int64(256)), completed.IngressBodyBytes)
+	require.Equal(t, new(int64(1024)), session.tracker().Snapshot().IngressBodyBytes)
 
 	replay.begin(true).WroteWS()
 	replay.active.Load().wsContent("response.completed", []byte(`{"response":{"output":[{"result":"image"}]}}`))

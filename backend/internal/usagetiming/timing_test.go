@@ -93,7 +93,10 @@ func TestHTTPUnobservedStagesStayUnknown(t *testing.T) {
 
 func TestUsageTimingWSBoundaries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tr := NewWS(time.Now())
+		time.Sleep(time.Hour) // idle before the data frame
+		start := time.Now()
+		time.Sleep(54 * time.Second)
+		tr := NewWS(WSRead{StartedAt: start, CompletedAt: time.Now(), Bytes: 20 << 20})
 		a := tr.BeginWS()
 		time.Sleep(5 * time.Millisecond)
 		a.WroteWS()
@@ -106,12 +109,12 @@ func TestUsageTimingWSBoundaries(t *testing.T) {
 		tr.Flushed()
 		a.End()
 		s := tr.Snapshot()
-		require.Nil(t, s.IngressBodyBytes)
-		require.Nil(t, s.IngressReadMs)
+		require.Equal(t, new(int64(20<<20)), s.IngressBodyBytes)
+		require.Equal(t, new(54000), s.IngressReadMs)
 		require.Nil(t, s.UpstreamAcquireMs)
 		require.Equal(t, new(5), s.UpstreamWriteMs)
 		require.Equal(t, new(10), s.UpstreamFirstOutputMs)
-		require.Equal(t, new(18), s.GatewayFirstOutputMs)
+		require.Equal(t, new(54018), s.GatewayFirstOutputMs)
 	})
 }
 

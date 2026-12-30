@@ -107,8 +107,19 @@ type Attempt struct {
 
 func NewHTTP() *Tracker { return &Tracker{start: time.Now()} }
 
-// NewWS starts at the completed inbound message, excluding inter-turn idle time.
-func NewWS(start time.Time) *Tracker { return &Tracker{start: start} }
+// WSRead travels with the received message until it is accepted as a new turn.
+// Do not retain the payload or start a turn for a control message.
+type WSRead struct {
+	StartedAt, CompletedAt time.Time
+	Bytes                  int
+}
+
+func NewWS(r WSRead) *Tracker {
+	return &Tracker{
+		start: r.StartedAt, readEnd: r.CompletedAt,
+		read: r.CompletedAt.Sub(r.StartedAt), bodyBytes: int64(r.Bytes),
+	}
+}
 
 func (t *Tracker) ReadBody(start time.Time, size int) {
 	if t == nil {

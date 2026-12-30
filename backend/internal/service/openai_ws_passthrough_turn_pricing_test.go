@@ -34,7 +34,7 @@ func startPassthroughHookRecordingServer(
 		}
 		defer func() { _ = conn.CloseNow() }()
 
-		msgType, firstMessage, err := ReadOpenAIWSClientMessage(
+		msgType, firstMessage, _, err := ReadOpenAIWSClientMessage(
 			controlCtx,
 			conn,
 			3*time.Second,

@@ -3669,7 +3669,6 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 	afterTurnCalls := make(map[int]int)
 	turnTimings := make(map[int]*usagetiming.Snapshot)
 	hooks := &OpenAIWSIngressHooks{
-		UsageTiming: NewOpenAIWSUsageTiming(time.Now()),
 		BeforeTurn: func(turn int) error {
 			hooksMu.Lock()
 			beforeTurnCalls[turn]++
@@ -3706,9 +3705,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 		req.Header.Set("User-Agent", "unit-test-agent/1.0")
 		ginCtx.Request = req
 
-		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		msgType, firstMessage, readErr := conn.Read(readCtx)
-		cancel()
+		msgType, firstMessage, read, readErr := ReadOpenAIWSClientMessage(r.Context(), conn, 3*time.Second, coderws.StatusPolicyViolation, "timeout")
 		if readErr != nil {
 			serverErrCh <- readErr
 			return
@@ -3718,6 +3715,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 			return
 		}
 
+		hooks.UsageTiming = NewOpenAIWSUsageTiming(read)
 		serverErrCh <- svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, account, "sk-test", firstMessage, hooks)
 	}))
 	defer wsServer.Close()
@@ -3744,11 +3742,13 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 		return message
 	}
 
-	writeMessage(`{"type":"response.create","model":"gpt-5.1","stream":false}`)
+	const firstRequest = `{"type":"response.create","model":"gpt-5.1","stream":false}`
+	writeMessage(firstRequest)
 	firstTurn := readMessage()
 	require.Equal(t, "resp_turn_write_retry_1", gjson.GetBytes(firstTurn, "response.id").String())
 
-	writeMessage(`{"type":"response.create","model":"gpt-5.1","stream":false,"previous_response_id":"resp_turn_write_retry_1"}`)
+	const secondRequest = `{"type":"response.create","model":"gpt-5.1","stream":false,"previous_response_id":"resp_turn_write_retry_1"}`
+	writeMessage(secondRequest)
 	secondTurn := readMessage()
 	require.Equal(t, "resp_turn_write_retry_2", gjson.GetBytes(secondTurn, "response.id").String())
 
@@ -3772,6 +3772,9 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 	require.Equal(t, 1, afterTurn2, "第二轮 turn AfterTurn 应执行一次")
 	require.NotNil(t, turnTimings[1])
 	require.NotNil(t, turnTimings[2])
+	require.Equal(t, new(int64(len(firstRequest))), turnTimings[1].IngressBodyBytes)
+	require.Equal(t, new(int64(len(secondRequest))), turnTimings[2].IngressBodyBytes)
+	require.NotNil(t, turnTimings[2].IngressReadMs)
 	require.Equal(t, int16(1), *turnTimings[1].UpstreamAttemptCount)
 	require.Equal(t, int16(2), *turnTimings[2].UpstreamAttemptCount)
 	require.NotNil(t, turnTimings[2].PriorAttemptsMs)

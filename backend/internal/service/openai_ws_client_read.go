@@ -3,14 +3,17 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	coderws "github.com/coder/websocket"
 )
 
 type openAIWSClientReadResult struct {
 	messageType coderws.MessageType
 	payload     []byte
+	read        usagetiming.WSRead
 	err         error
 }
 
@@ -22,7 +25,7 @@ func ReadOpenAIWSClientMessage(
 	timeout time.Duration,
 	timeoutStatus coderws.StatusCode,
 	timeoutReason string,
-) (coderws.MessageType, []byte, error) {
+) (coderws.MessageType, []byte, usagetiming.WSRead, error) {
 	return readOpenAIWSClientMessageWithTimeoutStart(
 		controlCtx,
 		conn,
@@ -45,9 +48,9 @@ func readOpenAIWSClientMessageWithTimeoutStart(
 	timeoutReason string,
 	timeoutStart <-chan struct{},
 	timeoutActive func() bool,
-) (coderws.MessageType, []byte, error) {
+) (coderws.MessageType, []byte, usagetiming.WSRead, error) {
 	if conn == nil {
-		return 0, nil, errors.New("openai websocket client connection is nil")
+		return 0, nil, usagetiming.WSRead{}, errors.New("openai websocket client connection is nil")
 	}
 	if controlCtx == nil {
 		controlCtx = context.Background()
@@ -55,8 +58,17 @@ func readOpenAIWSClientMessageWithTimeoutStart(
 
 	readDone := make(chan openAIWSClientReadResult, 1)
 	go func() {
-		messageType, payload, err := conn.Read(context.Background())
-		readDone <- openAIWSClientReadResult{messageType: messageType, payload: payload, err: err}
+		// Split Conn.Read at the first data frame header. Waiting for a new
+		// message (including inter-turn idle time and ping/pong) is excluded.
+		messageType, reader, err := conn.Reader(context.Background())
+		if err != nil {
+			readDone <- openAIWSClientReadResult{err: err}
+			return
+		}
+		start := time.Now()
+		payload, err := io.ReadAll(reader)
+		read := usagetiming.WSRead{StartedAt: start, CompletedAt: time.Now(), Bytes: len(payload)}
+		readDone <- openAIWSClientReadResult{messageType: messageType, payload: payload, read: read, err: err}
 	}()
 
 	var timer *time.Timer
@@ -87,17 +99,17 @@ func readOpenAIWSClientMessageWithTimeoutStart(
 		}
 	}()
 
-	closeAndJoin := func(status coderws.StatusCode, reason string, cause error) (coderws.MessageType, []byte, error) {
+	closeAndJoin := func(status coderws.StatusCode, reason string, cause error) (coderws.MessageType, []byte, usagetiming.WSRead, error) {
 		_ = conn.Close(status, reason)
 		_ = conn.CloseNow()
 		<-readDone
-		return 0, nil, NewOpenAIWSClientCloseError(status, reason, cause)
+		return 0, nil, usagetiming.WSRead{}, NewOpenAIWSClientCloseError(status, reason, cause)
 	}
 
 	for {
 		select {
 		case result := <-readDone:
-			return result.messageType, result.payload, result.err
+			return result.messageType, result.payload, result.read, result.err
 		case <-timeoutStart:
 			startTimeout()
 		case <-timeoutCh:

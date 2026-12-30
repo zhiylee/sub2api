@@ -176,8 +176,6 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode string, clientDelay t
 
 	resultCh := make(chan *OpenAIForwardResult, len(turns))
 	hooks := &OpenAIWSIngressHooks{
-		// Simulate a long delay before dispatch on the first turn only.
-		UsageTiming: NewOpenAIWSUsageTiming(time.Now().Add(-time.Hour)),
 		AfterTurn: func(_ int, result *OpenAIForwardResult, turnErr error) {
 			if turnErr == nil && result != nil {
 				resultCh <- result
@@ -192,12 +190,13 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode string, clientDelay t
 		defer func() { _ = conn.CloseNow() }()
 		ginCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
 		ginCtx.Request = r.Clone(r.Context())
-		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		_, firstMessage, readErr := conn.Read(readCtx)
-		cancel()
+		_, firstMessage, read, readErr := ReadOpenAIWSClientMessage(r.Context(), conn, 3*time.Second, coderws.StatusPolicyViolation, "timeout")
 		if readErr != nil {
 			return
 		}
+		// Simulate a long first upload. It must not affect TTFT or the next turn.
+		read.StartedAt = read.StartedAt.Add(-time.Hour)
+		hooks.UsageTiming = NewOpenAIWSUsageTiming(read)
 		_ = svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, account, "sk-test", firstMessage, hooks)
 	}))
 	defer wsServer.Close()
@@ -241,7 +240,9 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode string, clientDelay t
 		require.NotNil(t, timing)
 		require.Equal(t, int16(1), *timing.UpstreamAttemptCount)
 		require.Equal(t, usagetiming.Completed, *timing.StreamOutcome)
-		require.Nil(t, timing.IngressReadMs)
+		require.Equal(t, new(int64(len(request))), timing.IngressBodyBytes)
+		require.NotNil(t, timing.IngressReadMs)
+		require.Equal(t, i == 0, *timing.IngressReadMs >= int(time.Hour.Milliseconds()))
 		require.Nil(t, timing.UpstreamAcquireMs)
 		require.NotNil(t, timing.UpstreamWriteMs)
 		require.NotNil(t, timing.UpstreamFirstOutputMs)

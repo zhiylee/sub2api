@@ -539,7 +539,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 
 	readClientMessage := func() ([]byte, error) {
 		idleTimeout := s.openAIWSIngressInterTurnIdleTimeout()
-		msgType, payload, readErr := ReadOpenAIWSClientMessage(
+		msgType, payload, read, readErr := ReadOpenAIWSClientMessage(
 			ctx,
 			clientConn,
 			idleTimeout,
@@ -560,7 +560,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				nil,
 			)
 		}
-		usageTiming.next(time.Now())
+		usageTiming.next(read)
 		return payload, nil
 	}
 

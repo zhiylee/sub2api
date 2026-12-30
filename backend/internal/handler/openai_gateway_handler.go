@@ -3226,7 +3226,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	wsConn.SetReadLimit(clientReadLimit)
 
 	firstMessageTimeout := service.ResolveOpenAIWSClientFirstMessageTimeout(h.cfg)
-	msgType, firstMessage, err := service.ReadOpenAIWSClientMessage(
+	msgType, firstMessage, firstRead, err := service.ReadOpenAIWSClientMessage(
 		ctx,
 		wsConn,
 		firstMessageTimeout,
@@ -3251,7 +3251,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		return
 	}
 	firstTurnStartedAt := time.Now()
-	wsTiming := service.NewOpenAIWSUsageTiming(firstTurnStartedAt)
+	wsTiming := service.NewOpenAIWSUsageTiming(firstRead)
 	if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "unsupported websocket message type")
 		return

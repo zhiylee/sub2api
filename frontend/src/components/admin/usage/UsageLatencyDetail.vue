@@ -37,7 +37,7 @@
           {{ t('admin.usageLatency.firstOutput') }}
           <b class="text-xl font-semibold leading-tight">{{ duration(timing.gateway_first_output_ms) }}</b>
         </div>
-        <p class="mt-0.5 text-[11px]">{{ t(ws ? 'admin.usageLatency.wsStart' : 'admin.usageLatency.httpStart') }}</p>
+        <p class="mt-0.5 text-[11px]">{{ startLabel }}</p>
         <div v-if="breakdown.largest" aria-hidden="true" class="mb-2 mt-3 flex h-[7px] overflow-hidden rounded-full">
           <span
             v-for="stage in breakdown.stages"
@@ -64,7 +64,7 @@
           </div>
         </dl>
         <footer class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-white/15 pt-2.5 text-[11.5px]">
-          <span>{{ t('admin.usageLatency.size') }} <b class="font-medium text-white">{{ bodySize }}</b></span>
+          <span>{{ t(ws ? 'admin.usageLatency.ingressSize' : 'admin.usageLatency.size') }} <b class="font-medium text-white">{{ bodySize }}</b></span>
           <span>{{ t('admin.usageLatency.attempts') }}
             <b class="font-medium text-white">{{ timing.upstream_attempt_count == null ? '—' : t('admin.usageLatency.count', { count: timing.upstream_attempt_count }) }}</b>
           </span>
@@ -74,7 +74,7 @@
         </footer>
         <p class="mt-2 text-[11px]">
           {{ t('admin.usageLatency.note') }}
-          <template v-if="ws">{{ t('admin.usageLatency.wsNote') }}</template>
+          <template v-if="ws">{{ t(hasIngress ? 'admin.usageLatency.ingressNote' : 'admin.usageLatency.wsNote') }}</template>
         </p>
       </div>
     </aside>
@@ -97,9 +97,13 @@ const { t } = useI18n()
 const row = computed(() => props.selection.row)
 const timing = computed(() => props.selection.timing)
 const account = computed(() => row.value.account?.name || (row.value.account_id ? '#' + row.value.account_id : '—'))
-// HTTP ingress can be forwarded over WS. A measured HTTP body takes precedence over the transport badge.
-const ws = computed(() => timing.value.ingress_body_bytes == null && timing.value.ingress_read_ms == null &&
-  (resolveUsageRequestType(row.value) === 'ws_v2' || row.value.openai_ws_mode))
+// A WS badge may describe either side of a bridge. Older WS turns started after the full message arrived.
+const ws = computed(() => resolveUsageRequestType(row.value) === 'ws_v2' || row.value.openai_ws_mode)
+const hasIngress = computed(() => timing.value.ingress_read_ms != null || timing.value.ingress_body_bytes != null)
+const startLabel = computed(() => {
+  if (!ws.value) return t('admin.usageLatency.httpStart')
+  return t(hasIngress.value ? 'admin.usageLatency.ingressStart' : 'admin.usageLatency.wsStart')
+})
 const outcome = computed(() => {
   switch (timing.value.stream_outcome) {
     case 1: return t('admin.usageLatency.completed')
@@ -127,7 +131,7 @@ function duration(ms?: number | null) {
 const breakdown = computed(() => {
   const m = timing.value
   const stages = [
-    { label: t('admin.usageLatency.read'), ms: m.ingress_read_ms, color: '#6faafa' },
+    { label: t(ws.value ? 'admin.usageLatency.ingressRead' : 'admin.usageLatency.read'), ms: m.ingress_read_ms, color: '#6faafa' },
     { label: t('admin.usageLatency.wait'), ms: m.slot_wait_ms, color: '#f5c163', skip: m.slot_wait_ms === 0 },
     { label: t('admin.usageLatency.prior'), ms: m.prior_attempts_ms, color: '#f69566', skip: m.prior_attempts_ms === 0 && (m.upstream_attempt_count ?? 1) <= 1 },
     { label: t('admin.usageLatency.acquire'), ms: m.upstream_acquire_ms, color: '#9eacc5' },
