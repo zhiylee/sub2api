@@ -13,7 +13,7 @@
 ## 当前基线
 
 - 官方正式版为 `v0.2.33`，提交为 `efc24fdc0bc22376cb0c5652960c4637269155b9`。[官方 Release](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.33)
-- 集成分支为 `release/0.2.33`，二开版本为 `0.2.33-zy.1`，发布 tag 为 `v0.2.33-zy.1`。
+- 集成分支为 `release/0.2.33`，二开版本为 `0.2.33-zy.2`，发布 tag 为 `v0.2.33-zy.2`。
 - 二开来源为 `origin/release/0.2.30` 的 `99dc3b733`（`v0.2.30-zy.2`）和其后的 `origin/feat/codex-ws-prewarm` 提交 `c7c8d1c79`。
 
 ### v0.2.33 接入要点
@@ -141,4 +141,4 @@ GOTOOLCHAIN=go1.27.5 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 golangci-lint run --t
 根据 lint 报错修复并重跑，检查通过后提交。推送分支后由 CI 执行单测、集成测试、前后端构建和脚本检查。
 只有 VERSION 为与分支匹配的 `X.Y.Z-zy.N` 时，分支 CI 才上传前端文件和构建候选安装包。
 
-本次升级信息见 [v0.2.33-zy.1 发布说明](deploy/releases/v0.2.33-zy.1.md)。
+本次升级信息见 [v0.2.33-zy.2 发布说明](deploy/releases/v0.2.33-zy.2.md)。
