@@ -385,6 +385,31 @@ describe('GroupsView duplicate action', () => {
     wrapper.unmount()
   })
 
+  it.each([false, true])('edits Codex reasoning accounting from %s without pinning accounts', async (enabled) => {
+    const config = {
+      enabled: false, account_ids: [], fallback_to_scheduler: false,
+      keep_hidden_auto_modes: true, reasoning_included: enabled
+    }
+    const group = { ...sourceGroup, codex_models_manifest_config: config }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    updateGroup.mockResolvedValue(group)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+
+    const toggle = wrapper.get('[data-testid="codex-reasoning-included-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe(String(enabled))
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-checked')).toBe(String(!enabled))
+    await wrapper.get('#edit-group-form').trigger('submit')
+    await flushPromises()
+    expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({
+      codex_models_manifest_config: { ...config, reasoning_included: !enabled }
+    }))
+    wrapper.unmount()
+  })
+
   it('updates manifest controls immediately and submits the displayed selection', async () => {
     vi.useFakeTimers()
     vi.mocked(adminAPI.accounts.list).mockResolvedValue({
@@ -435,7 +460,8 @@ describe('GroupsView duplicate action', () => {
       await flushPromises()
       expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({
         codex_models_manifest_config: {
-          enabled: true, account_ids: [5], fallback_to_scheduler: true, keep_hidden_auto_modes: false
+          enabled: true, account_ids: [5], fallback_to_scheduler: true,
+          keep_hidden_auto_modes: false, reasoning_included: false
         }
       }))
 

@@ -4895,6 +4895,7 @@ const createCodexManifestDefaults = (): CodexModelsManifestConfig => ({
   account_ids: [],
   fallback_to_scheduler: false,
   keep_hidden_auto_modes: false,
+  reasoning_included: false,
 });
 const editCodexManifestConfig = ref<CodexModelsManifestConfig>(createCodexManifestDefaults());
 const editCodexManifestAccountNames = ref<Record<number, string>>({});
@@ -6196,6 +6197,7 @@ const handleEdit = async (group: AdminGroup) => {
     account_ids: [...(savedCodexManifestConfig.account_ids ?? [])],
     fallback_to_scheduler: savedCodexManifestConfig.fallback_to_scheduler ?? false,
     keep_hidden_auto_modes: savedCodexManifestConfig.keep_hidden_auto_modes ?? false,
+    reasoning_included: savedCodexManifestConfig.reasoning_included ?? false,
   };
   editCodexManifestAccountNames.value = {};
   for (const id of editCodexManifestConfig.value.account_ids) {
@@ -6350,6 +6352,7 @@ const handleUpdateGroup = async () => {
               account_ids: [...editCodexManifestConfig.value.account_ids],
               fallback_to_scheduler: editCodexManifestConfig.value.fallback_to_scheduler,
               keep_hidden_auto_modes: editCodexManifestConfig.value.keep_hidden_auto_modes ?? false,
+              reasoning_included: editCodexManifestConfig.value.reasoning_included ?? false,
             }
           : createCodexManifestDefaults(),
       supported_model_scopes: normalizeSupportedModelScopesForPlatform(

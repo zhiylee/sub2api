@@ -2277,6 +2277,22 @@ func TestAdminService_UpdateGroup_CodexModelsManifestConfigValidation(t *testing
 	})
 }
 
+func TestAdminService_UpdateGroup_CodexReasoningIncludedWithoutPinnedAccounts(t *testing.T) {
+	existing := &Group{ID: 1, Name: "g", Platform: PlatformOpenAI, Status: StatusActive}
+	repo := &groupRepoStubForAdmin{getByID: existing}
+	invalidator := &authCacheInvalidatorStub{}
+	svc := &adminServiceImpl{groupRepo: repo, authCacheInvalidator: invalidator}
+	for _, enabled := range []bool{true, false} {
+		group, err := svc.UpdateGroup(context.Background(), existing.ID, &UpdateGroupInput{
+			CodexModelsManifestConfig: &GroupCodexModelsManifestConfig{ReasoningIncluded: enabled},
+		})
+		require.NoError(t, err)
+		require.Equal(t, enabled, repo.updated.CodexModelsManifestConfig.ReasoningIncluded)
+		require.False(t, group.CodexModelsManifestConfig.Enabled)
+	}
+	require.Equal(t, []int64{existing.ID, existing.ID}, invalidator.groupIDs)
+}
+
 func TestAdminService_UpdateGroup_CodexModelsManifestConfigZeroedForNonOpenAIPlatform(t *testing.T) {
 	existing := &Group{ID: 1, Name: "g", Platform: PlatformOpenAI, Status: StatusActive}
 	repo := &groupRepoStubForAdmin{getByID: existing}
@@ -2291,6 +2307,7 @@ func TestAdminService_UpdateGroup_CodexModelsManifestConfigZeroedForNonOpenAIPla
 			Enabled:             true,
 			AccountIDs:          []int64{1, 2},
 			FallbackToScheduler: true,
+			ReasoningIncluded:   true,
 		},
 	})
 
@@ -2303,8 +2320,9 @@ func TestAdminService_UpdateGroup_CodexModelsManifestConfigUntouchedWhenOmitted(
 	existing := &Group{
 		ID: 1, Name: "g", Platform: PlatformOpenAI, Status: StatusActive,
 		CodexModelsManifestConfig: GroupCodexModelsManifestConfig{
-			Enabled:    true,
-			AccountIDs: []int64{10},
+			Enabled:           true,
+			AccountIDs:        []int64{10},
+			ReasoningIncluded: true,
 		},
 	}
 	repo := &groupRepoStubForAdmin{getByID: existing}
@@ -2314,6 +2332,7 @@ func TestAdminService_UpdateGroup_CodexModelsManifestConfigUntouchedWhenOmitted(
 
 	require.NoError(t, err)
 	require.Equal(t, existing.CodexModelsManifestConfig, repo.updated.CodexModelsManifestConfig)
+	require.True(t, repo.updated.CodexModelsManifestConfig.ReasoningIncluded)
 }
 
 func TestAdminService_CreateGroup_CodexModelsManifestConfigEnabledRejected(t *testing.T) {

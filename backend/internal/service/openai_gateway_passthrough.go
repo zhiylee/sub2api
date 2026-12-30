@@ -428,6 +428,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				}
 				if retry {
 					// Stripping encrypted history can hide a compaction boundary.
+					SkipCodexReasoningIncluded(c)
 					cacheReplay = promptCacheNoFill
 					body = retryBody
 					rejectedFieldRetryState.remember(body)
@@ -2411,6 +2412,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+	reasoning := stageCodexReasoningHeader(c, account, c.Writer.Header())
 
 	// SSE headers
 	c.Header("Content-Type", "text/event-stream")
@@ -2598,6 +2600,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			dataBytes := []byte(data)
 			trimmedData := strings.TrimSpace(data)
 			rawEventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
+			reasoning.observe(dataBytes, rawEventType)
 			observer.ObserveOpenAI(dataBytes, rawEventType)
 			if needModelReplace {
 				line = s.replaceModelInSSELine(line, mappedModel, originalModel)
@@ -2815,6 +2818,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			// 建立 happens-before —— 之后 ResponseWriter 由本循环独占。
 			if !clientOutputStarted {
 				stopKeepalive()
+				reasoning.apply(w)
 			}
 			if !clientOutputStarted && len(pendingLines) > 0 {
 				if !writePendingLines() {

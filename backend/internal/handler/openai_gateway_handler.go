@@ -566,6 +566,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 	reqStream := ingressFields.Stream
+	if reqStream && !legacyCompact && !nativeV2 && isBareOpenAIResponsesPath(c) {
+		h.gatewayService.PrepareCodexReasoningIncluded(c, apiKey)
+	}
 	if _, err := service.ValidateOpenAIServiceTierResult(ingressFields.ServiceTier); err != nil {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
@@ -1108,6 +1111,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			attemptChannelBody = openAIModelMappedBody(poolPolicyBody, attemptPolicy.Mapping.Mapped, attemptPolicy.Mapping.MappedModel, h.gatewayService.ReplaceModelInBody)
 		}
 		attemptBody := h.deriveOpenAIForwardAttemptBody(reqLog, attemptChannelBody, account, &passthroughFailoverState)
+		if !bytes.Equal(attemptBody, attemptChannelBody) {
+			service.SkipCodexReasoningIncluded(c)
+		}
 		if retryingFirstOutput {
 			if !openAIRequestAllowsFailoverReplay(c) {
 				if accountReleaseFunc != nil {
@@ -3205,6 +3211,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 
 	clientReadLimit := service.ResolveOpenAIWSClientReadLimitBytes(h.cfg)
 	service.SetOpenAIWSClientMaxMessageBytesHeader(c.Writer.Header(), clientReadLimit)
+	h.gatewayService.PrepareCodexReasoningIncluded(c, apiKey)
 	wsConn, err := coderws.Accept(c.Writer, c.Request, &coderws.AcceptOptions{
 		CompressionMode: coderws.CompressionContextTakeover,
 	})

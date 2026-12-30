@@ -75,6 +75,7 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 		{
 			ID: 9921, Name: "f1-apikey", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
 			Status: service.StatusActive, Schedulable: true, Concurrency: 2, Priority: 0,
+			GroupIDs:       []int64{groupID},
 			RateMultiplier: &firstAccountRate,
 			Credentials:    map[string]any{"api_key": "sk-a", "base_url": "http://127.0.0.1:1"},
 			Extra: map[string]any{
@@ -85,6 +86,7 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 		{
 			ID: 9922, Name: "f1-oauth", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
 			Status: service.StatusActive, Schedulable: true, Concurrency: 2, Priority: 5,
+			GroupIDs:       []int64{groupID},
 			RateMultiplier: &replacementRate,
 			Credentials:    map[string]any{"access_token": "tok", "chatgpt_account_id": "acct"},
 			Extra: map[string]any{
@@ -96,6 +98,7 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 
 	cfg := &config.Config{}
 	cfg.RunMode = config.RunModeSimple
+	cfg.SimpleMode.GroupIsolation = true
 	cfg.Default.RateMultiplier = 1
 	cfg.Security.URLAllowlist.Enabled = false
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
@@ -137,6 +140,7 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 		{Models: []string{"gpt-5.2"}, GroupRateMultiplier: &replayModelRate},
 	}
 	h := &OpenAIGatewayHandler{
+		cfg:                 cfg,
 		gatewayService:      gatewaySvc,
 		billingCacheService: billingCacheSvc,
 		apiKeyService:       newWSGroupPricingAPIKeyService(pricingRepo),
@@ -148,7 +152,8 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 		User: &service.User{ID: 1791, Status: service.StatusActive},
 		Group: &service.Group{
 			ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive, Hydrated: true,
-			RateMultiplier: 1, ProfitControlEnabled: true,
+			CodexModelsManifestConfig: service.GroupCodexModelsManifestConfig{ReasoningIncluded: true},
+			RateMultiplier:            1, ProfitControlEnabled: true,
 			ModelPricing: []service.ChannelModelPricing{
 				{Models: []string{"gpt-5.1"}, GroupRateMultiplier: &initialModelRate},
 				{Models: []string{"gpt-5.2"}, GroupRateMultiplier: &initialModelRate},
@@ -167,12 +172,14 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	defer srv.Close()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/openai/v1/responses"
 
-	dial := func() *coderws.Conn {
+	dial := func(opts *coderws.DialOptions) (*coderws.Conn, http.Header) {
+		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		c, _, err := coderws.Dial(ctx, wsURL, nil)
+		c, resp, err := coderws.Dial(ctx, wsURL, opts)
 		require.NoError(t, err)
-		return c
+		require.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
+		return c, resp.Header
 	}
 	write := func(c *coderws.Conn, s string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -195,7 +202,8 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	}
 
 	// Seed connection binds resp_f1_seed to the API-key account 9921.
-	c1 := dial()
+	c1, seedHeaders := dial(nil)
+	require.NotContains(t, seedHeaders, "X-Reasoning-Included")
 	write(c1, `{"type":"response.create","model":"gpt-5.1","input":[{"type":"message","role":"user","content":"seed"}]}`)
 	msg, err := readUntilTerminal(c1)
 	require.NoError(t, err)
@@ -203,8 +211,11 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	require.NoError(t, c1.Close(coderws.StatusNormalClosure, "done"))
 
 	// Continuation connection: first frame continues resp_f1_seed (sticky hit 9921).
-	c2 := dial()
+	c2, replayHeaders := dial(&coderws.DialOptions{
+		HTTPHeader: http.Header{"User-Agent": {"codex_cli_rs/0.177.3"}},
+	})
 	defer func() { _ = c2.CloseNow() }()
+	require.Equal(t, []string{"true"}, replayHeaders.Values("X-Reasoning-Included"))
 	write(c2, `{"type":"response.create","model":"gpt-5.1","previous_response_id":"resp_f1_seed","input":[{"type":"message","role":"user","content":"turn1"}]}`)
 	msg, err = readUntilTerminal(c2)
 	require.NoError(t, err)

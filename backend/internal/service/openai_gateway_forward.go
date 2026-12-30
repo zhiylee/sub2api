@@ -894,6 +894,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				body, invalidDigests, "invalid_encrypted_lineage_strip", account.ID, 0,
 			)
 			if strippedCount > 0 {
+				SkipCodexReasoningIncluded(c)
 				body = strippedBody
 				lineageEntryBody = body
 				requestView = newOpenAIRequestView(body)
@@ -1379,6 +1380,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 						removed = trimOpenAIEncryptedReasoningItems(decoded)
 					}
 					if removed {
+						SkipCodexReasoningIncluded(c)
 						body, err = marshalOpenAIUpstreamJSON(decoded)
 						if err != nil {
 							return nil, fmt.Errorf("serialize invalid_encrypted_content retry body: %w", err)
@@ -1405,6 +1407,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				}
 				if retry {
 					// Stripping encrypted history can hide a compaction boundary.
+					SkipCodexReasoningIncluded(c)
 					cacheReplay = promptCacheNoFill
 					body = retryBody
 					requestView = newOpenAIRequestView(body)

@@ -267,6 +267,7 @@ describe("GroupsView Codex manifest binding", () => {
       JSON.stringify({
         ...sourceGroup.codex_models_manifest_config,
         keep_hidden_auto_modes: false,
+        reasoning_included: false,
       }),
     );
 
@@ -286,6 +287,7 @@ describe("GroupsView Codex manifest binding", () => {
         account_ids: [17],
         fallback_to_scheduler: false,
         keep_hidden_auto_modes: false,
+        reasoning_included: false,
       }),
     );
 

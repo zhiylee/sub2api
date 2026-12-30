@@ -1191,7 +1191,9 @@ export default {
         fallbackHint: 'Off: return 503 / the upstream error. On: fall back to the existing scheduler path.',
         selectAtLeastOne: 'Select at least one account after enabling pinned accounts',
         keepHiddenAutoModes: 'Keep upstream-hidden Codex automatic modes',
-        keepHiddenAutoModesHint: 'Keep automatic modes such as codex-auto-review that upstream already hides from the model picker instead of removing them. Codex then reviews approvals with its dedicated reviewer model, and an otherwise unchanged upstream manifest keeps its ETag. Off by default.'
+        keepHiddenAutoModesHint: 'Keep automatic modes such as codex-auto-review that upstream already hides from the model picker instead of removing them. Codex then reviews approvals with its dedicated reviewer model, and an otherwise unchanged upstream manifest keeps its ETag. Off by default.',
+        reasoningIncluded: 'Prevent premature Codex compaction',
+        reasoningIncludedHint: 'To prevent double counting, enable only if usage includes prior reasoning for every model and account, including fallbacks. Otherwise requests may exceed the context window. Reconnect existing WebSocket sessions to apply changes.'
       },
       compositeRoutes: {
         action: 'Routes',

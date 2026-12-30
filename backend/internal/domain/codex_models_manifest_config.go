@@ -19,4 +19,8 @@ type GroupCodexModelsManifestConfig struct {
 	// otherwise untouched upstream manifest keeps the upstream ETag. It applies
 	// to manifests fetched from upstream, with or without pinned accounts.
 	KeepHiddenAutoModes bool `json:"keep_hidden_auto_modes,omitempty"`
+	// ReasoningIncluded allows Codex Responses to advertise that usage already
+	// counts retained reasoning on every route in this group, including failover.
+	// This setting is independent of pinned model discovery.
+	ReasoningIncluded bool `json:"reasoning_included,omitempty"`
 }

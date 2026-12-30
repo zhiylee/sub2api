@@ -697,6 +697,8 @@ export interface CodexModelsManifestConfig {
   fallback_to_scheduler: boolean
   // Keep upstream-hidden Codex automatic modes (codex-auto-*) in the manifest.
   keep_hidden_auto_modes?: boolean
+  // All routes in this group include retained reasoning in reported usage.
+  reasoning_included?: boolean
 }
 
 export type CompositeRouteMatchType = 'exact' | 'prefix'

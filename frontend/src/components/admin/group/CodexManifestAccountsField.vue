@@ -140,6 +140,31 @@
         @update:model-value="emitUpdate({ keep_hidden_auto_modes: $event })"
       />
     </div>
+
+    <div class="mt-4 flex items-start justify-between gap-3 border-t border-gray-200 pt-4 dark:border-dark-400">
+      <div class="min-w-0 flex-1">
+        <label
+          :for="`codex-reasoning-${groupId}`"
+          class="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
+          {{ t("admin.groups.codexModelsManifest.reasoningIncluded") }}
+        </label>
+        <p
+          :id="`codex-reasoning-hint-${groupId}`"
+          class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+        >
+          {{ t("admin.groups.codexModelsManifest.reasoningIncludedHint") }}
+        </p>
+      </div>
+      <Toggle
+        :id="`codex-reasoning-${groupId}`"
+        data-testid="codex-reasoning-included-toggle"
+        :aria-label="t('admin.groups.codexModelsManifest.reasoningIncluded')"
+        :aria-describedby="`codex-reasoning-hint-${groupId}`"
+        :model-value="config.reasoning_included ?? false"
+        @update:model-value="emitUpdate({ reasoning_included: $event })"
+      />
+    </div>
   </div>
 </template>
 

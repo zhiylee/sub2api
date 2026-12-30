@@ -78,6 +78,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 	} else if s.responseHeaderFilter != nil {
 		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	}
+	reasoning := stageCodexReasoningHeader(c, account, attemptResponseHeaders)
 	// x-codex-turn-state 不在通用响应头白名单内，按 Codex 协议显式回传：
 	// 客户端会在同回合的后续请求中回带（openai_codex_turn_state.go）。
 	// OpenAI 首个语义输出前只暂存，溯源在 applyAttemptResponseHeaders 真正提交时记录。
@@ -156,6 +157,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 	eventInProgress := false
 	flushBuffered := func() error {
 		if firstOutputStage != nil && !firstOutputStage.closed {
+			reasoning.apply(w)
 			if err := firstOutputStage.CommitTo(w); err != nil {
 				return err
 			}
@@ -577,6 +579,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 		if data, ok := extractOpenAISSEDataLine(line); ok {
 			dataBytes := []byte(data)
 			eventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
+			reasoning.observe(dataBytes, eventType)
 			if keepaliveEventDirect || forwardsKeepaliveDirect(eventType) {
 				keepaliveEventDirect = true
 				eventInProgress = true

@@ -22,6 +22,7 @@ func TestAPIKeyAuthSnapshotGroupCodexModelsManifestRoundtrip(t *testing.T) {
 				Enabled:             true,
 				AccountIDs:          []int64{7, 8},
 				FallbackToScheduler: true,
+				ReasoningIncluded:   true,
 			},
 		},
 	}
@@ -39,5 +40,6 @@ func TestAPIKeyAuthSnapshotGroupCodexModelsManifestRoundtrip(t *testing.T) {
 	require.True(t, materialized.Group.CodexModelsManifestConfig.Enabled)
 	require.Equal(t, []int64{7, 8}, materialized.Group.CodexModelsManifestConfig.AccountIDs)
 	require.True(t, materialized.Group.CodexModelsManifestConfig.FallbackToScheduler)
+	require.True(t, materialized.Group.CodexModelsManifestConfig.ReasoningIncluded)
 	require.Equal(t, apiKeyAuthSnapshotVersion, cached.Snapshot.Version)
 }

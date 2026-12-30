@@ -26,6 +26,7 @@ func normalizeCodexModelsManifestConfig(platform string, cfg GroupCodexModelsMan
 		Enabled:             cfg.Enabled,
 		FallbackToScheduler: cfg.FallbackToScheduler,
 		KeepHiddenAutoModes: cfg.KeepHiddenAutoModes,
+		ReasoningIncluded:   cfg.ReasoningIncluded,
 	}
 	if len(cfg.AccountIDs) == 0 {
 		return out
