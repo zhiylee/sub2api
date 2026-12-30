@@ -423,6 +423,7 @@ func (l *openAIWSPassthroughTurnLifecycle) finishTerminalWrite(succeeded bool, o
 
 type openAIWSPassthroughFirstOutputFrameConn struct {
 	inner             openaiwsv2.FrameConn
+	usageTiming       *openAIWSRelayTiming
 	resolveDeadline   func(payload []byte) openAIWSPassthroughFirstOutputDeadline
 	activeReadTimeout time.Duration
 
@@ -525,13 +526,17 @@ func (c *openAIWSPassthroughFirstOutputFrameConn) WriteFrame(ctx context.Context
 		return errOpenAIWSConnClosed
 	}
 	generation := uint64(0)
-	if msgType == coderws.MessageText && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
+	isCreate := (msgType == coderws.MessageText || msgType == coderws.MessageBinary) && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create"
+	if isCreate && msgType == coderws.MessageText {
 		generation = c.armDeadline(payload)
 	}
+	attempt := c.usageTiming.begin(isCreate)
 	if err := c.inner.WriteFrame(ctx, msgType, payload); err != nil {
+		attempt.End()
 		c.disarmDeadline(generation)
 		return err
 	}
+	attempt.WroteWS()
 	return nil
 }
 
@@ -1005,8 +1010,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if !ok {
 		return errors.New("openai ws passthrough upstream connection does not support frame relay")
 	}
+	metrics := &openAIWSRelayTiming{session: hooks.usageTiming()}
+	defer metrics.end()
 	relayUpstreamFrameConn := &openAIWSPassthroughFirstOutputFrameConn{
 		inner:             upstreamFrameConn,
+		usageTiming:       metrics,
 		activeReadTimeout: s.openAIWSPassthroughIdleTimeout(),
 		deadlineChanged:   make(chan struct{}, 1),
 		resolveDeadline: func(payload []byte) openAIWSPassthroughFirstOutputDeadline {
@@ -1073,6 +1081,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
 				return payload, nil, nil
 			}
+			receivedAt := time.Now()
 			// passthrough 原样转发 session.update 等所有客户端事件；任何帧内的重复
 			// 字段都会让网关（gjson 取首个、sjson 只改首个）与上游读到不同的值
 			// （GHSA-p3r4-jcm3-2hph），在读取任何字段之前拒绝。
@@ -1090,6 +1099,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					err := errors.New("overlapping response.create is not supported")
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 				}
+				metrics.session.next(receivedAt)
 				requestLog.begin(originalFrame, false)
 				defer func() {
 					if !acceptedTurn {
@@ -1349,6 +1359,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					FirstTokenMs:                  turn.FirstTokenMs,
 					ImageCount:                    turnImageCount,
 					ImageOutputSizes:              turnImageSizes,
+					Timing:                        metrics.snapshot(turn.TerminalEventType),
 				}
 				if openAICacheSuccessEvent(turn.TerminalEventType) {
 					payload = s.applyWSCacheBilling(ctx, hooks, turnNo, account, turnResult, clientFrameConn.promptCache.rule(), payload)
@@ -1379,6 +1390,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			},
 			AfterClientWrite: func(msgType coderws.MessageType, payload []byte, writeErr error) {
 				if msgType == coderws.MessageText && writeErr == nil {
+					if active := metrics.active.Load(); active != nil && !metrics.disconnected.Load() {
+						active.flushed()
+					}
 					eventType, _, _ := parseOpenAIWSEventEnvelope(payload)
 					markOpenAIWSClientVisibleFailure(c, eventType, payload)
 				}
@@ -1388,6 +1402,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				}
 			},
 			BeforeRelayCancel: func(exit openaiwsv2.RelayExit) {
+				if exit.Stage == "read_client" && exit.Graceful {
+					metrics.disconnected.Store(true)
+				}
 				relayLog.beforeCancel(exit)
 				if context.Cause(ctx) != nil {
 					return
@@ -1410,6 +1427,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				imageTracker.Observe(msgType, payload)
 				relayLog.attempt.Load().Observe(payload)
 				eventType, _, _ := parseOpenAIWSEventEnvelope(payload)
+				if active := metrics.active.Load(); active != nil {
+					active.wsContent(eventType, payload)
+				}
 				if eventType == "response.created" {
 					failureAccountSideEffectsApplied = false
 				}
@@ -1528,6 +1548,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		)
 		// 正常路径按 terminal 事件逐 turn 已回调；仅在零 turn 场景兜底回调一次。
 		if turnCount == 0 && hooks != nil && hooks.AfterTurn != nil {
+			result.Timing = metrics.snapshot(relayResult.TerminalEventType)
 			if hooks.TurnStarted != nil {
 				hooks.TurnStarted(1, time.Now().Add(-result.Duration))
 			}

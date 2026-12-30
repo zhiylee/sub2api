@@ -238,6 +238,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	requestLog := hooks.requestLog()
+	usageTiming := hooks.usageTiming()
 	parseClientPayload := func(turn int, raw []byte) (openAIWSClientPayload, error) {
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) == 0 {
@@ -559,6 +560,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				nil,
 			)
 		}
+		usageTiming.next(time.Now())
 		return payload, nil
 	}
 
@@ -845,7 +847,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				c, account, bridgePayloadRaw, currentBridgePayload.rawForHash, bridgeParentMissing, cacheReplay, writeClientMessage,
 			)
 			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
-				requestLog.bridgeContext(ctx, cacheRule),
+				requestLog.bridgeContext(usageTiming.Context(ctx), cacheRule),
 				c,
 				account,
 				token,
@@ -1199,6 +1201,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			span.PromptCacheRule(cacheRule)
 			defer span.End("")
 		}
+		metrics := responseStreamTiming{tracker: usageTiming.tracker()}
+		attempt := metrics.tracker.BeginWS()
+		defer attempt.End()
 		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(upstreamPayload), s.openAIWSWriteTimeout()); err != nil {
 			span.End("transport_error")
 			return nil, wrapOpenAIWSIngressTurnError(
@@ -1207,6 +1212,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				false,
 			)
 		}
+		attempt.WroteWS()
 		if debugEnabled {
 			logOpenAIWSModeDebug(
 				"ingress_ws_turn_request_sent account_id=%d turn=%d conn_id=%s payload_bytes=%d",
@@ -1263,6 +1269,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 
 			eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
+			metrics.wsContent(eventType, upstreamMessage)
 			responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
 			if responseID == "" && eventResponseID != "" {
 				responseID = eventResponseID
@@ -1493,6 +1500,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						)
 					}
 				} else {
+					metrics.flushed()
 					wroteDownstream = true
 					markOpenAIWSClientVisibleFailure(c, eventType, upstreamMessage)
 				}
@@ -1528,6 +1536,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				}
 				requestLog.FinishTurn()
 				result.Duration = time.Since(turnStart)
+				result.Timing = wsUsageSnapshot(metrics.tracker, result.UpstreamTerminalEvent, clientDisconnected, false)
 				if isTerminalEvent {
 					replayInput := replayCollector.Items()
 					if account.IsOpenAIOAuthLike() && lease.initializedWithoutWebSearch() {

@@ -19,6 +19,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/requestshape"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -151,6 +152,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 		}
 		return int64(bufferedWriter.Buffered())
 	}
+	metrics := responseStreamTiming{tracker: usagetiming.From(ctx)}
+	eventInProgress := false
 	flushBuffered := func() error {
 		if firstOutputStage != nil && !firstOutputStage.closed {
 			if err := firstOutputStage.CommitTo(w); err != nil {
@@ -162,6 +165,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 			}
 		}
 		flusher.Flush()
+		if !eventInProgress && metrics.pending && ctx.Err() == nil {
+			metrics.flushed()
+		}
 		return nil
 	}
 
@@ -262,6 +268,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 	sawBareError := false
 	sawResponseFailed := false
 	terminalEventType := ""
+	defer func() { metrics.finish(ctx, terminalEventType, clientDisconnected, sawFailedEvent) }()
 	responsesSemanticOutputSeen := false
 	capacityFailoverSuppressedLogged := false
 	failedMessage := ""
@@ -276,7 +283,6 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 	bareErrorAccountSideEffectsPending := false
 	afterOutputFailureRecorded := false
 	pendingSSEEventType := ""
-	eventInProgress := false
 	eventStartsClientOutput := false
 	eventStartsTTFTOutput := false
 	eventShouldFlush := false
@@ -792,6 +798,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithTiming(ctx context.Con
 			}
 			startsClientOutput := forceFlushFailedEvent || openAIStreamDataStartsClientOutput(data, eventType)
 			startsVisibleOutput := openAIStreamDataStartsVisibleOutput(data, eventType)
+			if startsVisibleOutput && !suppressCurrentEvent && !failureDelivered {
+				metrics.content()
+			}
 			startsTTFTOutput := openAIStreamDataStartsTTFT(data, eventType, forceFlushFailedEvent, ttftMode)
 			if stageFirstOutput {
 				eventStartsClientOutput = eventStartsClientOutput || startsClientOutput

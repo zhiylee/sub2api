@@ -62,6 +62,7 @@ git log --format='%h %s' --grep='^Downstream-Patch: FAST-001$' v0.2.33..release/
 | SHAPE-001 | [请求结构日志](deploy/request-structure-log/README.md) | 保留入站与上游结构、流式终态、可选的分组指令采集和异步投递。同步时核对准入顺序及 HTTP、WS 的发送与终态回调，官方覆盖后按协议退役接入点 | `e0b5394d0` |
 | USAGE-001 | 管理后台用量按用户、全部、系统查看 | 范围应用到明细、图表、筛选和导出，兼容官方 Excel 数值费用列 | `c14010778` |
 | USAGE-002 | 管理员和用户用量统计默认选中「今日」 | 首次打开和重置按浏览器本地日期查询。官方覆盖相同行为后退役 | `dfa560d89` |
+| USAGE-004 | [管理员使用记录延迟详情](backend/dev-docs/admin-usage-latency.md) | 保持首字、总耗时和 TPS 原口径。同步时核对迁移 255、批量读写、HTTP 与 WS 分轮计时和受限密钥。官方支持相同口径后按协议退役，保留历史数据兼容 | 本仓库独立实现 |
 | BUILD-001 | Go 1.27.4 工具链 | 自 `v0.2.23` 起由官方覆盖 | `1786061f7` |
 | TIMEOUT-001 | OpenAI HTTP Responses 首输出策略 | 保留系统设置、媒体计时和原账号的超时重试 | `4bd1192a6` |
 | SEARCH-001 | OpenAI API Key 账号 Alpha Search | 保留单独和批量设置，凭据或代理变更时清理探测结果 | `5b567214b` |

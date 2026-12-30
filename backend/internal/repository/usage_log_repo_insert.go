@@ -14,7 +14,11 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 )
+
+const usageLogTimingColumns = "ingress_body_bytes, ingress_read_ms, slot_wait_ms, prior_attempts_ms, upstream_acquire_ms, " +
+	"upstream_write_ms, upstream_first_output_ms, gateway_first_output_ms, upstream_attempt_count, stream_outcome"
 
 // usageLogInsertArgTypes must stay in the same order as:
 //  1. prepareUsageLogInsert().args
@@ -84,6 +88,16 @@ var usageLogInsertArgTypes = [...]string{
 	"numeric",     // account_stats_cost
 	"numeric",     // actual_cost_before_discount
 	"jsonb",       // openai_cache_details
+	"bigint",      // ingress_body_bytes
+	"integer",     // ingress_read_ms
+	"integer",     // slot_wait_ms
+	"integer",     // prior_attempts_ms
+	"integer",     // upstream_acquire_ms
+	"integer",     // upstream_write_ms
+	"integer",     // upstream_first_output_ms
+	"integer",     // gateway_first_output_ms
+	"smallint",    // upstream_attempt_count
+	"smallint",    // stream_outcome
 	"text",        // upstream_request_id
 	"text",        // session_id
 	"boolean",     // native_compaction_v2
@@ -289,6 +303,7 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			account_stats_cost,
 			actual_cost_before_discount,
 			openai_cache_details,
+			` + usageLogTimingColumns + `,
 			upstream_request_id,
 			session_id,
 			native_compaction_v2,
@@ -301,7 +316,8 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66,
+			$67, $68, $69, $70, $71, $72, $73, $74, $75, $76
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 		RETURNING id, created_at
@@ -690,6 +706,8 @@ func (r *usageLogRepository) batchInsertUsageLogs(db *sql.DB, keys []string, pre
 
 func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usageLogInsertPrepared) (string, []any) {
 	var query strings.Builder
+	// Fixed SQL plus about 15 bytes per typed placeholder ($12345::integer,).
+	query.Grow(6*1024 + len(keys)*(len(usageLogInsertArgTypes)+1)*15)
 	_, _ = query.WriteString(`
 		WITH input (
 			input_idx,
@@ -753,6 +771,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 			account_stats_cost,
 			actual_cost_before_discount,
 			openai_cache_details,
+			` + usageLogTimingColumns + `,
 			upstream_request_id,
 			session_id,
 			native_compaction_v2,
@@ -851,6 +870,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				account_stats_cost,
 				actual_cost_before_discount,
 				openai_cache_details,
+				` + usageLogTimingColumns + `,
 				upstream_request_id,
 				session_id,
 				native_compaction_v2,
@@ -919,6 +939,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				account_stats_cost,
 				actual_cost_before_discount,
 				openai_cache_details,
+				` + usageLogTimingColumns + `,
 				upstream_request_id,
 				session_id,
 				native_compaction_v2,
@@ -965,6 +986,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 
 func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (string, []any) {
 	var query strings.Builder
+	query.Grow(5*1024 + len(preparedList)*len(usageLogInsertArgTypes)*15)
 	_, _ = query.WriteString(`
 		WITH input (
 			user_id,
@@ -1027,6 +1049,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			account_stats_cost,
 			actual_cost_before_discount,
 			openai_cache_details,
+			` + usageLogTimingColumns + `,
 			upstream_request_id,
 			session_id,
 			native_compaction_v2,
@@ -1121,6 +1144,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			account_stats_cost,
 			actual_cost_before_discount,
 			openai_cache_details,
+			` + usageLogTimingColumns + `,
 			upstream_request_id,
 			session_id,
 			native_compaction_v2,
@@ -1189,6 +1213,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			account_stats_cost,
 			actual_cost_before_discount,
 			openai_cache_details,
+			` + usageLogTimingColumns + `,
 			upstream_request_id,
 			session_id,
 			native_compaction_v2,
@@ -1265,6 +1290,7 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			account_stats_cost,
 			actual_cost_before_discount,
 			openai_cache_details,
+			`+usageLogTimingColumns+`,
 			upstream_request_id,
 			session_id,
 			native_compaction_v2,
@@ -1277,7 +1303,8 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66,
+			$67, $68, $69, $70, $71, $72, $73, $74, $75, $76
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 	`, prepared.args...)
@@ -1337,6 +1364,11 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 		} else {
 			openAICacheDetails = string(data)
 		}
+	}
+
+	timing := log.Timing
+	if timing == nil {
+		timing = &usagetiming.Snapshot{}
 	}
 
 	var requestIDArg any
@@ -1410,6 +1442,16 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 			log.AccountStatsCost, // account_stats_cost
 			log.ActualCostBeforeDiscount,
 			openAICacheDetails,
+			timing.IngressBodyBytes,
+			timing.IngressReadMs,
+			timing.SlotWaitMs,
+			timing.PriorAttemptsMs,
+			timing.UpstreamAcquireMs,
+			timing.UpstreamWriteMs,
+			timing.UpstreamFirstOutputMs,
+			timing.GatewayFirstOutputMs,
+			timing.UpstreamAttemptCount,
+			timing.StreamOutcome,
 			upstreamRequestID, // upstream_request_id
 			sessionID,         // session_id
 			log.NativeCompactionV2,

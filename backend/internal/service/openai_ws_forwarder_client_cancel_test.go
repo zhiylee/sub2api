@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,7 @@ import (
 func TestForwardOpenAIWSV2_ClientCancellationDrainsWithoutSyntheticFailure(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(usagetiming.WithTracker(context.Background(), usagetiming.NewHTTP()))
 	defer cancel()
 	writer := &cancelOnFirstWriteResponseWriter{cancel: cancel}
 	c, _ := gin.CreateTestContext(writer)
@@ -82,6 +83,10 @@ func TestForwardOpenAIWSV2_ClientCancellationDrainsWithoutSyntheticFailure(t *te
 	require.NoError(t, err, "client cancellation must not surface as an upstream failure")
 	require.NotNil(t, result)
 	require.True(t, result.ClientDisconnect)
+	require.NotNil(t, result.Timing)
+	require.Equal(t, usagetiming.ClientDisconnected, *result.Timing.StreamOutcome)
+	require.NotNil(t, result.Timing.UpstreamFirstOutputMs)
+	require.Nil(t, result.Timing.GatewayFirstOutputMs, "the first write only flushes buffered metadata")
 	require.Equal(t, "resp_cancel_1", result.RequestID)
 	require.Equal(t, 3, result.Usage.InputTokens)
 	require.Equal(t, 5, result.Usage.OutputTokens)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 )
 
 type imageConcurrencyLimiter struct {
@@ -87,6 +89,7 @@ func (l *imageConcurrencyLimiter) tryAcquireLocked(enabled bool, limit int, wait
 }
 
 func (l *imageConcurrencyLimiter) waitForSlot(ctx context.Context, notify <-chan struct{}) bool {
+	defer usagetiming.From(ctx).Wait(time.Now())
 	select {
 	case <-notify:
 		return true

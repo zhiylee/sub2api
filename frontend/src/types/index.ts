@@ -1942,7 +1942,21 @@ export interface OpenAICacheDetails {
   attribution_status: 'valid' | 'missing' | 'invalid' | 'input_mismatch' | 'cached_mismatch'
 }
 
+export interface AdminUsageTiming {
+  ingress_body_bytes?: number | null
+  ingress_read_ms?: number | null
+  slot_wait_ms?: number | null
+  prior_attempts_ms?: number | null
+  upstream_acquire_ms?: number | null
+  upstream_write_ms?: number | null
+  upstream_first_output_ms?: number | null
+  gateway_first_output_ms?: number | null
+  upstream_attempt_count?: number | null
+  stream_outcome?: 1 | 2 | 3 | 4 | null
+}
+
 export interface AdminUsageLog extends UsageLog {
+  timing?: AdminUsageTiming | null
   openai_cache_details?: OpenAICacheDetails | null
   upstream_model?: string | null
   upstream_reasoning_effort?: string | null

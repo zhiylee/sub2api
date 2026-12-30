@@ -14,6 +14,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -1425,7 +1426,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnDisconnectedBeforeOutputDoesNotFailOver(t *t
 			var writes [][]byte
 
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
-				context.Background(), c, account, "sk-test", payload, len(payload),
+				NewOpenAIWSUsageTiming(time.Now()).Context(context.Background()), c, account, "sk-test", payload, len(payload),
 				"gpt-5", "", "", "", "", 1,
 				nil,
 				func(message []byte) error {
@@ -1445,6 +1446,9 @@ func TestProxyOpenAIWSHTTPBridgeTurnDisconnectedBeforeOutputDoesNotFailOver(t *t
 				require.JSONEq(t, `{"type":"keepalive"}`, string(message))
 			}
 			require.Nil(t, result.FirstTokenMs)
+			require.NotNil(t, result.Timing)
+			require.Equal(t, usagetiming.ClientDisconnected, *result.Timing.StreamOutcome)
+			require.Nil(t, result.Timing.GatewayFirstOutputMs)
 			if tc.wantTerminal {
 				require.NoError(t, err)
 				require.Equal(t, "response.failed", result.UpstreamTerminalEvent)

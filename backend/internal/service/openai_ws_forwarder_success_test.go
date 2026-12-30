@@ -16,6 +16,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -1488,10 +1489,15 @@ func TestOpenAIGatewayService_Forward_WSv2_GeneratePrewarm(t *testing.T) {
 	}
 
 	body := []byte(`{"model":"gpt-5.1","stream":false,"input":[{"type":"input_text","text":"hello"}]}`)
-	result, err := svc.Forward(context.Background(), c, account, body)
+	ctx := usagetiming.WithTracker(context.Background(), usagetiming.NewHTTP())
+	result, err := svc.Forward(ctx, c, account, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "resp_main_1", result.RequestID)
+	require.NotNil(t, result.Timing)
+	require.Equal(t, int16(1), *result.Timing.UpstreamAttemptCount, "the generate=false prewarm is not an attempt")
+	require.Nil(t, result.Timing.GatewayFirstOutputMs)
+	require.Nil(t, result.Timing.StreamOutcome)
 
 	require.Len(t, captureConn.writes, 2, "开启 generate=false 预热后应发送两次 WS 请求")
 	firstWrite := requestToJSONString(captureConn.writes[0])

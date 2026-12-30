@@ -7,6 +7,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 )
 
 type User struct {
@@ -719,6 +720,7 @@ type AdminUsageLog struct {
 	// AccountStatsCost 自定义定价规则计算的账号统计费用（nil 表示使用默认公式）
 	AccountStatsCost   *float64                    `json:"account_stats_cost,omitempty"`
 	OpenAICacheDetails *service.OpenAICacheDetails `json:"openai_cache_details,omitempty"`
+	Timing             *usagetiming.Snapshot       `json:"timing,omitempty"`
 
 	// IPAddress 用户请求 IP
 	IPAddress *string `json:"ip_address,omitempty"`

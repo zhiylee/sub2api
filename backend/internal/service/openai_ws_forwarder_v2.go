@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -35,7 +36,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	lastFailureReason string,
 	agentTaskRecoveryTried *bool,
 	hadPreviousResponseID bool,
-) (*OpenAIForwardResult, error) {
+) (turnResult *OpenAIForwardResult, turnErr error) {
 	if s == nil || account == nil {
 		return nil, wrapOpenAIWSFallback("invalid_state", errors.New("service or account is nil"))
 	}
@@ -346,6 +347,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 
 	trace, span := beginHTTPToWSShape(ctx, c, account, lease, wsHeaders, payload)
 	defer span.End("")
+	metrics := responseStreamTiming{tracker: usagetiming.From(ctx)}
+	dispatch := metrics.tracker.BeginWS()
+	defer dispatch.End()
 	if err := lease.WriteJSONWithContextTimeout(ctx, payload, s.openAIWSWriteTimeout()); err != nil {
 		span.End("transport_error")
 		lease.MarkBroken()
@@ -358,6 +362,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		)
 		return nil, wrapOpenAIWSFallback("write_request", err)
 	}
+	dispatch.WroteWS()
 	if debugEnabled {
 		logOpenAIWSModeDebug(
 			"write_request_sent account_id=%d conn_id=%s stream=%v payload_bytes=%d previous_response_id=%s",
@@ -397,6 +402,15 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	clientRequestCanceled := func() bool {
 		return ctx != nil && errors.Is(ctx.Err(), context.Canceled)
 	}
+	defer func() {
+		if turnResult == nil {
+			return
+		}
+		if reqStream {
+			metrics.tracker.SetOutcome(usagetiming.StreamOutcome(upstreamTerminalEvent, clientDisconnected || clientRequestCanceled(), false, turnErr != nil))
+		}
+		turnResult.Timing = metrics.tracker.Snapshot()
+	}()
 	markClientDisconnected := func(cause string) {
 		if clientDisconnected {
 			return
@@ -464,6 +478,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	flushBatchSize := s.openAIWSEventFlushBatchSize()
 	flushInterval := s.openAIWSEventFlushInterval()
 	pendingFlushEvents := 0
+	firstContentEvent, writtenEvents := 0, 0
 	lastFlushAt := time.Now()
 	flushStreamWriter := func(force bool) {
 		if clientDisconnected || flusher == nil || pendingFlushEvents <= 0 {
@@ -475,6 +490,11 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			}
 		}
 		flusher.Flush()
+		// A batch of buffered metadata can flush before the content event
+		// that released it. Only account for events included in this flush.
+		if metrics.pending && writtenEvents >= firstContentEvent && !clientRequestCanceled() {
+			metrics.flushed()
+		}
 		pendingFlushEvents = 0
 		lastFlushAt = time.Now()
 	}
@@ -492,6 +512,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		_, wErr := c.Writer.Write(frame)
 		if wErr == nil {
 			wroteDownstream = true
+			writtenEvents++
 			pendingFlushEvents++
 			flushStreamWriter(forceFlush)
 			return
@@ -627,6 +648,12 @@ readLoop:
 		}
 		responseModelObserver.ObserveOpenAI(message, eventType)
 		eventCount++
+		if reqStream && !metrics.seen {
+			metrics.wsContent(eventType, message)
+			if metrics.seen {
+				firstContentEvent = eventCount
+			}
+		}
 		if firstEventType == "" {
 			firstEventType = eventType
 		}

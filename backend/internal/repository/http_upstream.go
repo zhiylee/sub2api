@@ -35,6 +35,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/requestshape"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
 
@@ -317,23 +318,26 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 		drainTimeout = drainTimeouts[0]
 	}
 	ctx, cancel := pkghttputil.NewUpstreamAttemptContext(req.Context(), drainTimeout)
+	ctx, attempt := usagetiming.TraceHTTP(ctx, req)
 	resp, err := servertiming.Do(client, req.WithContext(ctx))
 	if err != nil {
+		attempt.End()
 		cancel()
 		return resp, err
 	}
 	decompressResponseBody(resp)
-	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
+	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel, attempt: attempt}
 	return resp, nil
 }
 
 type cancelOnCloseBody struct {
 	io.ReadCloser
-	cancel context.CancelFunc
-	once   sync.Once
-	err    error
-	readMu sync.Mutex
-	closed bool
+	attempt *usagetiming.Attempt
+	cancel  context.CancelFunc
+	once    sync.Once
+	err     error
+	readMu  sync.Mutex
+	closed  bool
 }
 
 func (b *cancelOnCloseBody) Read(p []byte) (int, error) {
@@ -347,6 +351,7 @@ func (b *cancelOnCloseBody) Read(p []byte) (int, error) {
 
 func (b *cancelOnCloseBody) Close() error {
 	b.once.Do(func() {
+		b.attempt.End()
 		// Cancel before closing, including before closing a decompressor. In Go
 		// 1.27 an early HTTP/1 close concurrent with Read can otherwise leave an
 		// EOF waiter on a reused connection and stall subsequent responses.

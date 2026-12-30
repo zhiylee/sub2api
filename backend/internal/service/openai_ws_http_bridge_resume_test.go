@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -162,6 +163,7 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 
 	serverErrCh := make(chan error, 1)
 	failoverCh := make(chan []byte, 1)
+	timings := make(chan *usagetiming.Snapshot, 2)
 	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -180,7 +182,15 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 			serverErrCh <- readErr
 			return
 		}
-		hooks := &OpenAIWSIngressHooks{MaxReasoningEffort: "high"}
+		hooks := &OpenAIWSIngressHooks{
+			MaxReasoningEffort: "high",
+			UsageTiming:        NewOpenAIWSUsageTiming(time.Now()),
+			AfterTurn: func(_ int, result *OpenAIForwardResult, err error) {
+				if result != nil && err == nil {
+					timings <- result.Timing
+				}
+			},
+		}
 		proxyErr := svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, account, "access-token-a", firstMessage, hooks)
 		var failoverErr *UpstreamFailoverError
 		if !errors.As(proxyErr, &failoverErr) {
@@ -198,7 +208,8 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 		}
 		failoverCh <- retryPayload
 		serverErrCh <- svc.ProxyResponsesWebSocketFromClient(
-			r.Context(), ginCtx, conn, &nextAccount, "access-token-b", retryPayload, nil,
+			r.Context(), ginCtx, conn, &nextAccount, "access-token-b", retryPayload,
+			&OpenAIWSIngressHooks{UsageTiming: hooks.UsageTiming, AfterTurn: hooks.AfterTurn},
 		)
 	}))
 	defer wsServer.Close()
@@ -260,6 +271,19 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 		t.Fatal("timed out waiting for replacement-account completion")
 	}
 	require.Len(t, upstream.bodies, 3)
+	require.Len(t, timings, 2)
+	for range 2 {
+		timing := <-timings
+		require.NotNil(t, timing)
+		require.NotNil(t, timing.GatewayFirstOutputMs, "completed response contains the first text")
+		require.Equal(t, usagetiming.Completed, *timing.StreamOutcome)
+	}
+	first := usagetiming.From(upstream.requests[0].Context())
+	second := usagetiming.From(upstream.requests[1].Context())
+	require.NotNil(t, first)
+	require.NotNil(t, second)
+	require.NotSame(t, first, second)
+	require.Same(t, second, usagetiming.From(upstream.requests[2].Context()), "account replay consumes the same client turn")
 	require.Contains(t, string(upstream.bodies[0]), "first")
 	require.Equal(t, scopeCodexAccountIdentityValue(account, 0, "session", "client-session"), gjson.GetBytes(upstream.bodies[1], "client_metadata.session_id").String())
 	require.Equal(t, scopeCodexAccountIdentityValue(account, 0, "thread", "client-thread"), gjson.GetBytes(upstream.bodies[1], "client_metadata.thread_id").String())

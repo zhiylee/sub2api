@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -3666,16 +3667,21 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 	var hooksMu sync.Mutex
 	beforeTurnCalls := make(map[int]int)
 	afterTurnCalls := make(map[int]int)
+	turnTimings := make(map[int]*usagetiming.Snapshot)
 	hooks := &OpenAIWSIngressHooks{
+		UsageTiming: NewOpenAIWSUsageTiming(time.Now()),
 		BeforeTurn: func(turn int) error {
 			hooksMu.Lock()
 			beforeTurnCalls[turn]++
 			hooksMu.Unlock()
 			return nil
 		},
-		AfterTurn: func(turn int, _ *OpenAIForwardResult, _ error) {
+		AfterTurn: func(turn int, result *OpenAIForwardResult, _ error) {
 			hooksMu.Lock()
 			afterTurnCalls[turn]++
+			if result != nil {
+				turnTimings[turn] = result.Timing
+			}
 			hooksMu.Unlock()
 		},
 	}
@@ -3764,6 +3770,14 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 	require.Equal(t, 1, beforeTurn2, "同一 turn 重试不应重复触发 BeforeTurn")
 	require.Equal(t, 1, afterTurn1, "首轮 turn AfterTurn 应执行一次")
 	require.Equal(t, 1, afterTurn2, "第二轮 turn AfterTurn 应执行一次")
+	require.NotNil(t, turnTimings[1])
+	require.NotNil(t, turnTimings[2])
+	require.Equal(t, int16(1), *turnTimings[1].UpstreamAttemptCount)
+	require.Equal(t, int16(2), *turnTimings[2].UpstreamAttemptCount)
+	require.NotNil(t, turnTimings[2].PriorAttemptsMs)
+	require.NotNil(t, turnTimings[2].UpstreamWriteMs)
+	require.Nil(t, turnTimings[2].UpstreamFirstOutputMs, "usage-only terminal is not content")
+	require.Nil(t, turnTimings[2].GatewayFirstOutputMs)
 }
 
 func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreviousResponseNotFoundRecoversByDroppingPrevID(t *testing.T) {

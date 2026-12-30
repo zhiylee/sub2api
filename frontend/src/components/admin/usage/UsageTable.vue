@@ -266,7 +266,7 @@
 
         <!-- 合并首字/总耗时的健康度列：左侧色条上端随首字档、下端随总耗时档，中段(40%-60%)短渐变过渡，便于纵向扫视整体健康状况 -->
         <template #cell-latency="{ row }">
-          <div class="flex items-stretch gap-2">
+          <component :is="hasLatencyDetails(row) ? 'button' : 'div'" v-bind="latencyTrigger(row)" class="flex items-stretch gap-2">
             <span
               class="w-1 shrink-0 rounded-full"
               :class="row.first_token_ms != null
@@ -274,7 +274,7 @@
                 : LATENCY_BAR_CLASSES[durationSeverity(row.duration_ms ?? 0)]"
               aria-hidden="true"
             ></span>
-            <div class="grid grid-cols-[max-content_max-content] items-baseline gap-x-2 gap-y-0.5 text-xs">
+            <span class="grid grid-cols-[max-content_max-content] items-baseline gap-x-2 gap-y-0.5 text-xs">
               <span class="text-gray-400 dark:text-gray-500">{{ t('usage.latencyFirstToken') }}</span>
               <span v-if="row.first_token_ms != null" class="font-medium tabular-nums" :class="LATENCY_TEXT_CLASSES[firstTokenSeverity(row.first_token_ms)]">{{ formatDuration(row.first_token_ms) }}</span>
               <span v-else class="text-gray-400 dark:text-gray-500">-</span>
@@ -282,8 +282,9 @@
               <span class="font-medium tabular-nums" :class="LATENCY_TEXT_CLASSES[durationSeverity(row.duration_ms ?? 0)]">{{ formatDuration(row.duration_ms) }}</span>
               <span class="text-gray-400 dark:text-gray-500" :title="t('usage.outputTpsHint')">{{ t('usage.outputTps') }}</span>
               <span data-testid="output-tps" class="font-medium tabular-nums text-gray-700 dark:text-gray-300">{{ formatUsageOutputRate(row) }}</span>
-            </div>
-          </div>
+            </span>
+            <span v-if="hasLatencyDetails(row)" class="sr-only">{{ t('admin.usageLatency.title') }}</span>
+          </component>
         </template>
 
         <template #cell-created_at="{ value }">
@@ -343,6 +344,14 @@
       </DataTable>
     </div>
   </div>
+
+  <UsageLatencyDetail
+    v-if="latencySelection"
+    :selection="latencySelection"
+    @enter="cancelLatencyTimer"
+    @leave="leaveLatency"
+    @close="closeLatency"
+  />
 
   <!-- Token Tooltip Portal -->
   <Teleport to="body">
@@ -653,6 +662,8 @@ import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import UsageServiceTierBadge from './UsageServiceTierBadge.vue'
 import OpenAICacheUsage from './OpenAICacheUsage.vue'
 import UsageServiceTierDiscount from './UsageServiceTierDiscount.vue'
+import UsageLatencyDetail from './UsageLatencyDetail.vue'
+import { useUsageLatency } from './useUsageLatency'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
 import type { AdminUsageLog } from '@/types'
@@ -667,6 +678,7 @@ interface Props {
   defaultSortOrder?: 'asc' | 'desc'
   showAccountBilling?: boolean
   showUpstreamEndpoint?: boolean
+  showLatencyDetails?: boolean
   /** 嵌入统一卡片内使用：去掉自身卡片外观 */
   flat?: boolean
 }
@@ -690,6 +702,7 @@ const appStore = useAppStore()
 const copiedRequestId = ref<string | null>(null)
 const showAccountBilling = props.showAccountBilling
 const showUpstreamEndpoint = props.showUpstreamEndpoint
+const { hasLatencyDetails, latencyTrigger, latencySelection, cancelLatencyTimer, leaveLatency, closeLatency } = useUsageLatency(props)
 const ipGeoBatchLoading = ref(false)
 
 const showIpGeoToolbar = computed(() => props.columns.some((col) => col.key === 'ip_address'))

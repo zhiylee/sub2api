@@ -12,6 +12,7 @@ import (
 
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 
 	"github.com/gin-gonic/gin"
 )
@@ -280,6 +281,7 @@ func (h *ConcurrencyHelper) AcquireUserSlotForAPIKeyWithWait(ctx context.Context
 // waitForUserSlot polls for a user slot with the same backoff as
 // waitForSlotWithPingTimeout, without writing anything to the client.
 func (h *ConcurrencyHelper) waitForUserSlot(ctx context.Context, userID int64, maxConcurrency int, timeout time.Duration) (func(), error) {
+	defer usagetiming.From(ctx).Wait(time.Now())
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -451,6 +453,7 @@ func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType 
 		}
 	}
 
+	defer usagetiming.From(ctx).Wait(time.Now())
 	// Determine if ping is needed (streaming + ping format defined)
 	pingFormat := resolveSSEPingFormat(c, h.pingFormat)
 	needPing := isStream && pingFormat != "" && h.pingInterval > 0

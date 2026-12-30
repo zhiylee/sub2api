@@ -9,6 +9,7 @@ import promptAudit from './promptAudit'
 import plugins from './plugins'
 import openAIAlphaSearch from './openAIAlphaSearch'
 import promptCache from './promptCache'
+import usageLatency from './usageLatency'
 
 export default {
   ...overview,
@@ -22,4 +23,5 @@ export default {
   ...plugins,
   ...openAIAlphaSearch,
   ...promptCache,
+  usageLatency,
 }

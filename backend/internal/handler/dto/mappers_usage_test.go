@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/stretchr/testify/require"
 )
 
@@ -228,6 +229,30 @@ func TestUsageLogFromService_OpenAICacheDetailsAdminOnly(t *testing.T) {
 		"cache_subsidy_tokens":1300,"cache_subsidy_cost":0.0123,"cache_subsidy_upstream_cost":0,
 		"attribution_status":"missing"
 	}`, string(result["openai_cache_details"]))
+}
+
+func TestUsageLogFromService_TimingAdminOnly(t *testing.T) {
+	log := &service.UsageLog{Timing: &usagetiming.Snapshot{
+		IngressBodyBytes: new(int64(1024)), IngressReadMs: new(0), SlotWaitMs: new(2),
+		PriorAttemptsMs: new(3), UpstreamAcquireMs: new(4), UpstreamWriteMs: new(5),
+		UpstreamFirstOutputMs: new(6), GatewayFirstOutputMs: new(25),
+		UpstreamAttemptCount: new(int16(2)), StreamOutcome: new(int16(1)),
+	}}
+	for _, value := range []any{log, UsageLogFromService(log), UsageLogFromServiceAdmin(&service.UsageLog{})} {
+		data, err := json.Marshal(value)
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "timing")
+		require.NotContains(t, string(data), "Timing")
+	}
+	data, err := json.Marshal(UsageLogFromServiceAdmin(log))
+	require.NoError(t, err)
+	var result map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &result))
+	require.JSONEq(t, `{
+		"ingress_body_bytes":1024,"ingress_read_ms":0,"slot_wait_ms":2,"prior_attempts_ms":3,
+		"upstream_acquire_ms":4,"upstream_write_ms":5,"upstream_first_output_ms":6,
+		"gateway_first_output_ms":25,"upstream_attempt_count":2,"stream_outcome":1
+	}`, string(result["timing"]))
 }
 
 func TestUsageLogFromService_UsersSeeRequestedReasoningEffortOnly(t *testing.T) {

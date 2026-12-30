@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 )
 
 func (s *OpenAIGatewayService) SetPluginManager(manager *PluginManager) {
@@ -26,8 +29,10 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 		}()
 	}
 	if s.pluginManager != nil {
+		start := time.Now()
 		response, handled, err := s.pluginManager.RoundTripOpenAIOAuth(request.Context(), request, proxyURL, account)
 		if handled {
+			usagetiming.PluginResponse(request, start, response, err)
 			span.Plugin()
 			return response, err
 		}

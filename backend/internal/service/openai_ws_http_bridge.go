@@ -15,6 +15,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -468,7 +469,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	replayCollector *openAIWSToolCallReplayCollector,
 	writeClientMessage func([]byte) error,
 	beforeComplete ...func(*OpenAIForwardResult, []byte) []byte,
-) (*OpenAIForwardResult, error) {
+) (turnResult *OpenAIForwardResult, turnErr error) {
 	if s == nil {
 		return nil, errors.New("service is nil")
 	}
@@ -722,6 +723,16 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	pendingClientMessageBytes := int64(0)
 	capacityFailoverSuppressedLogged := false
 	clientDisconnected := false
+	metrics := responseStreamTiming{tracker: usagetiming.From(ctx)}
+	defer func() {
+		if turnResult != nil {
+			terminal := upstreamTerminalEvent
+			if terminal == "" && lastEventType == "error" {
+				terminal = "error"
+			}
+			turnResult.Timing = wsUsageSnapshot(metrics.tracker, terminal, clientDisconnected, turnErr != nil)
+		}
+	}()
 	officialOpenAIResponses := account != nil && account.Platform == PlatformOpenAI
 	bareErrorPending := false
 	var bareErrorPayload []byte
@@ -856,6 +867,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			upstreamMessage = normalized
 		}
 		eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
+		if !bareErrorPending || openAICacheSuccessEvent(eventType) {
+			metrics.wsContent(eventType, upstreamMessage)
+		}
 		responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
 		if responseID == "" && eventResponseID != "" {
 			responseID = eventResponseID
@@ -1051,6 +1065,11 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 					if !isKeepalive {
 						wroteDownstream = true
 					}
+				}
+				// A keepalive can overtake staged preamble events. Only commit
+				// the timing once the content batch itself has been delivered.
+				if !clientDisconnected && !isKeepalive {
+					metrics.flushed()
 				}
 			}
 		}

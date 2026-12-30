@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -40,6 +41,7 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 				RequestedModel: "requested-model", Model: "effective-model", ServiceTier: &serviceTier,
 				InputTokens: 123, OutputTokens: 456, TotalCost: 1.25, ActualCost: 1, ActualCostBeforeDiscount: &beforeDiscount,
 				OpenAICacheDetails: &service.OpenAICacheDetails{CacheSubsidyUpstreamCost: new(0.25)},
+				Timing:             &usagetiming.Snapshot{GatewayFirstOutputMs: new(1234)},
 				User:               privateUser, APIKey: privateKey, Group: privateGroup, Subscription: privateSub, Account: privateAccount,
 			}}}
 			h := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), nil, nil, nil)
@@ -70,6 +72,7 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 			require.JSONEq(t, `"requested-model"`, string(item["model"]))
 			require.JSONEq(t, `8`, string(item["api_key_id"]))
 			if scoped {
+				require.NotContains(t, item, "timing")
 				require.NotContains(t, item, "openai_cache_details")
 				require.NotContains(t, w.Body.String(), "private-")
 				require.NotContains(t, w.Body.String(), "97531")
@@ -77,6 +80,7 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 					require.NotContains(t, item, field)
 				}
 			} else {
+				require.Contains(t, item, "timing")
 				require.Contains(t, item, "openai_cache_details")
 				require.Contains(t, w.Body.String(), "private-api-key-secret")
 				require.Contains(t, w.Body.String(), "private-email@example.invalid")

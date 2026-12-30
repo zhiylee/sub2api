@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	"github.com/stretchr/testify/require"
 )
 
@@ -647,7 +648,10 @@ func TestOpenAIGatewayServiceRecordUsage_IncludesEndpointMetadata(t *testing.T) 
 	rateRepo := &openAIUserGroupRateRepoStub{}
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, rateRepo)
 
-	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+	tracker := usagetiming.NewHTTP()
+	tracker.ReadBody(time.Now(), 2048)
+	worker := usagetiming.CopyForUsage(usagetiming.WithTracker(t.Context(), tracker), t.Context())
+	err := svc.RecordUsage(worker, &OpenAIRecordUsageInput{
 		Result: &OpenAIForwardResult{
 			RequestID: "resp_endpoint_metadata",
 			Usage: OpenAIUsage{
@@ -671,6 +675,7 @@ func TestOpenAIGatewayServiceRecordUsage_IncludesEndpointMetadata(t *testing.T) 
 	require.NotNil(t, usageRepo.lastLog)
 	require.NotNil(t, usageRepo.lastLog.InboundEndpoint)
 	require.Equal(t, "/v1/chat/completions", *usageRepo.lastLog.InboundEndpoint)
+	require.Equal(t, tracker.Snapshot(), usageRepo.lastLog.Timing)
 	require.NotNil(t, usageRepo.lastLog.UpstreamEndpoint)
 	require.Equal(t, "/v1/responses", *usageRepo.lastLog.UpstreamEndpoint)
 }

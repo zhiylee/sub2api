@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/usagetiming"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -175,6 +176,8 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode string, clientDelay t
 
 	resultCh := make(chan *OpenAIForwardResult, len(turns))
 	hooks := &OpenAIWSIngressHooks{
+		// Simulate a long delay before dispatch on the first turn only.
+		UsageTiming: NewOpenAIWSUsageTiming(time.Now().Add(-time.Hour)),
 		AfterTurn: func(_ int, result *OpenAIForwardResult, turnErr error) {
 			if turnErr == nil && result != nil {
 				resultCh <- result
@@ -234,6 +237,18 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode string, clientDelay t
 		got := time.Duration(*result.FirstTokenMs) * time.Millisecond
 		require.GreaterOrEqual(t, got, expected, "turn %d first token must not precede the SSE first-token event", i+1)
 		require.Less(t, got, expected+tolerance, "turn %d first token must match the SSE rule for mode %s", i+1, mode)
+		timing := result.Timing
+		require.NotNil(t, timing)
+		require.Equal(t, int16(1), *timing.UpstreamAttemptCount)
+		require.Equal(t, usagetiming.Completed, *timing.StreamOutcome)
+		require.Nil(t, timing.IngressReadMs)
+		require.Nil(t, timing.UpstreamAcquireMs)
+		require.NotNil(t, timing.UpstreamWriteMs)
+		require.NotNil(t, timing.UpstreamFirstOutputMs)
+		require.GreaterOrEqual(t, *timing.UpstreamFirstOutputMs, int(reasoningDelay.Milliseconds()),
+			"empty reasoning metadata must not start visible output in either TTFT mode")
+		require.NotNil(t, timing.GatewayFirstOutputMs)
+		require.Equal(t, i == 0, *timing.GatewayFirstOutputMs >= int(time.Hour.Milliseconds()))
 	}
 	_ = clientConn.Close(coderws.StatusNormalClosure, "done")
 }

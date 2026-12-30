@@ -79,6 +79,15 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	requireColumn(t, tx, "usage_logs", "image_size_source", "character varying", 16, true)
 	requireColumn(t, tx, "usage_logs", "image_size_breakdown", "jsonb", 0, true)
 	requireColumn(t, tx, "usage_logs", "openai_cache_details", "jsonb", 0, true)
+	requireColumn(t, tx, "usage_logs", "ingress_body_bytes", "bigint", 0, true)
+	for _, column := range []string{
+		"ingress_read_ms", "slot_wait_ms", "prior_attempts_ms", "upstream_acquire_ms",
+		"upstream_write_ms", "upstream_first_output_ms", "gateway_first_output_ms",
+	} {
+		requireColumn(t, tx, "usage_logs", column, "integer", 0, true)
+	}
+	requireColumn(t, tx, "usage_logs", "upstream_attempt_count", "smallint", 0, true)
+	requireColumn(t, tx, "usage_logs", "stream_outcome", "smallint", 0, true)
 	requireColumn(t, tx, "usage_logs", "video_count", "integer", 0, false)
 	requireColumn(t, tx, "usage_logs", "video_resolution", "character varying", 10, true)
 	requireColumn(t, tx, "usage_logs", "video_duration_seconds", "integer", 0, true)

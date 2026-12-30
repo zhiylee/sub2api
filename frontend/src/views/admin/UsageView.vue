@@ -127,6 +127,7 @@
         <div v-show="filterMode === 'usage'" class="overflow-hidden rounded-b-2xl">
           <UsageTable
             flat
+            show-latency-details
             :data="usageLogs"
             :loading="loading"
             :columns="visibleColumns"
